@@ -82,7 +82,7 @@ describe('branch outcomes', () => {
   it('runs image effect modes and asserts a download', async () => {
     const user = userEvent.setup()
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    const slugs = ['image-border', 'posterize-image', 'gamma-correction', 'hue-shift', 'solarize-image', 'vignette-effect', 'film-grain', 'colorize-image', 'green-screen-remover', 'edge-detection', 'emboss-image', 'photo-to-sketch', 'sharpen-image', 'halftone-generator', 'image-color-blindness', 'duotone-generator', 'image-viewer', 'threshold-image']
+    const slugs = ['image-border', 'posterize-image', 'gamma-correction', 'hue-shift', 'solarize-image', 'vignette-effect', 'film-grain', 'colorize-image', 'green-screen-remover', 'edge-detection', 'emboss-image', 'photo-to-sketch', 'sharpen-image', 'halftone-generator', 'image-color-blindness', 'duotone-generator', 'threshold-image']
     for (const slug of slugs) {
       const view = renderTool(slug)
       const input = view.container.querySelector('input[type=file]')
@@ -116,7 +116,7 @@ describe('branch outcomes', () => {
       const view = renderTool(slug)
       await user.upload(view.container.querySelector('input[type=file]') as HTMLInputElement, file)
       await user.click(within(view.container).getByRole('button', { name: 'Run' }))
-      if (slug === 'pdf-page-counter') expect(await view.findByText(/"pages": 2/)).toBeInTheDocument()
+      if (slug === 'pdf-page-counter') expect(await view.findByText(/Pages: 2/)).toBeInTheDocument()
       if (slug === 'pdf-word-counter') expect(await view.findByText(/Words:/)).toBeInTheDocument()
       view.unmount()
     }

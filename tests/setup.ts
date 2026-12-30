@@ -141,6 +141,9 @@ HTMLCanvasElement.prototype.getContext = function getContext() {
   }) as typeof context.drawImage
   return context as unknown as CanvasRenderingContext2D
 }
+HTMLCanvasElement.prototype.captureStream = function captureStream() {
+  return { getTracks: () => [{ stop() {} }] } as unknown as MediaStream
+}
 HTMLCanvasElement.prototype.toBlob = function toBlob(cb, type) {
   const mime = type === 'image/jpeg' ? 'image/jpeg' : 'image/png'
   const buffer = backing(this).toBuffer(mime)
@@ -165,14 +168,19 @@ Object.defineProperty(navigator, 'clipboard', {
 })
 
 class FakeAudioBuffer {
-  numberOfChannels = 1
+  numberOfChannels = 2
   sampleRate = 8000
   length = 800
   duration = 0.1
-  getChannelData() {
-    const data = new Float32Array(this.length)
-    for (let i = 0; i < data.length; i++) data[i] = i < data.length / 2 ? 0 : 0.2
-    return data
+  channels = [new Float32Array(this.length), new Float32Array(this.length)]
+  constructor() {
+    for (let i = 0; i < this.length; i++) {
+      this.channels[0][i] = i < this.length / 2 ? 0 : 0.2
+      this.channels[1][i] = i < this.length / 2 ? 0 : 0.1
+    }
+  }
+  getChannelData(channel = 0) {
+    return this.channels[channel] ?? this.channels[0]
   }
 }
 
@@ -191,9 +199,9 @@ class FakeAudioContext {
   createGain() {
     return { gain: { value: 0.2 }, connect() {} }
   }
-  createBuffer(_ch: number, length: number, rate: number) {
-    const data = new Float32Array(length)
-    return { numberOfChannels: 1, sampleRate: rate, length, duration: length / rate, getChannelData: () => data }
+  createBuffer(ch: number, length: number, rate: number) {
+    const channels = Array.from({ length: Math.max(1, ch) }, () => new Float32Array(length))
+    return { numberOfChannels: channels.length, sampleRate: rate, length, duration: length / rate, getChannelData: (index = 0) => channels[index] ?? channels[0] }
   }
   async decodeAudioData() {
     return new FakeAudioBuffer()
@@ -219,8 +227,10 @@ Object.defineProperty(globalThis, 'OfflineAudioContext', { writable: true, value
 
 class FakeMediaRecorder {
   state = 'inactive'
+  mimeType = 'video/webm'
   ondataavailable: ((e: { data: Blob }) => void) | null = null
   onstop: (() => void) | null = null
+  static isTypeSupported() { return true }
   start() {
     this.state = 'recording'
   }
@@ -242,7 +252,7 @@ Object.defineProperty(navigator, 'mediaDevices', {
 
 HTMLMediaElement.prototype.play = async () => {}
 HTMLMediaElement.prototype.pause = () => {}
-Object.defineProperty(HTMLMediaElement.prototype, 'duration', { configurable: true, get() { return 2 } })
+Object.defineProperty(HTMLMediaElement.prototype, 'duration', { configurable: true, get() { return 0.2 } })
 Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { configurable: true, get() { return 16 } })
 Object.defineProperty(HTMLVideoElement.prototype, 'videoHeight', { configurable: true, get() { return 12 } })
 Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
@@ -250,7 +260,10 @@ Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
   get() { return this._time ?? 0 },
   set(value: number) {
     this._time = value
-    queueMicrotask(() => this.onseeked?.(new Event('seeked')))
+    queueMicrotask(() => {
+      this.onseeked?.(new Event('seeked'))
+      this.dispatchEvent(new Event('seeked'))
+    })
   },
 })
 

@@ -262,7 +262,7 @@ describe('alternate branches', () => {
 
     const meta = renderTool('file-size-analyzer')
     await user.upload(meta.container.querySelector('input[type=file]') as HTMLInputElement, [new File(['x'], 'raw.bin', { type: '' })])
-    expect(await meta.findByText(/unknown/)).toBeInTheDocument()
+    expect(await meta.findByText(/Total bytes: 1/)).toBeInTheDocument()
     meta.unmount()
     click.mockRestore()
   }, 60_000)

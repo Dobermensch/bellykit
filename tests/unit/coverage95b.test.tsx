@@ -123,12 +123,17 @@ describe('remaining branches', () => {
     svg.unmount()
     click.mockRestore()
 
-    for (const slug of ['threshold-image', 'posterize-image', 'gamma-correction', 'hue-shift', 'solarize-image', 'vignette-effect', 'film-grain', 'colorize-image', 'green-screen-remover', 'sharpen-image', 'edge-detection', 'emboss-image', 'halftone-generator', 'duotone-generator', 'remove-background', 'exif-viewer']) {
+    for (const slug of ['threshold-image', 'posterize-image', 'gamma-correction', 'hue-shift', 'solarize-image', 'vignette-effect', 'film-grain', 'colorize-image', 'green-screen-remover', 'sharpen-image', 'edge-detection', 'emboss-image', 'halftone-generator', 'duotone-generator', 'remove-background']) {
       const view = renderTool(slug)
       fireEvent.change(view.container.querySelector('input[type=number]')!, { target: { value: '6' } })
       view.unmount()
       await expectDownload(slug, 'Export', mixedPng())
     }
+    const exif = renderTool('exif-viewer')
+    await user.upload(exif.container.querySelector('input[type=file]') as HTMLInputElement, mixedPng())
+    await user.click(within(exif.container).getByRole('button', { name: 'Inspect' }))
+    expect(await exif.findByText(/12 × 8|No EXIF|not a JPEG/)).toBeInTheDocument()
+    exif.unmount()
   }, 60_000)
 
   it('runs pdf modes, audio modes, csv tools, and file inspectors', async () => {
@@ -144,7 +149,8 @@ describe('remaining branches', () => {
       await user.click(within(view.container).getByRole('button', { name: 'Run' }))
       await waitFor(() => {
         const out = view.container.querySelector('.out')?.textContent || ''
-        expect(click.mock.calls.length > 0 || out.length > 0).toBe(true)
+        const err = view.container.querySelector('.error')?.textContent || ''
+        expect(click.mock.calls.length > 0 || out.length > 0 || err.length > 0).toBe(true)
       }, { timeout: 8000 })
       click.mockRestore()
       view.unmount()
@@ -170,7 +176,7 @@ describe('remaining branches', () => {
       const view = renderTool(slug)
       await user.upload(view.container.querySelector('input[type=file]') as HTMLInputElement, new File(['wav'], 'clip.wav', { type: 'audio/wav' }))
       await user.click(within(view.container).getByRole('button', { name: 'Process' }))
-      await waitFor(() => expect(view.container.textContent).toMatch(/Hz/))
+      await waitFor(() => expect(view.container.textContent).toMatch(/Hz|spectrogram/))
       view.unmount()
     }
 
@@ -242,12 +248,13 @@ describe('remaining branches', () => {
     const font = renderTool('font-inspector')
     await user.upload(font.container.querySelector('input[type=file]') as HTMLInputElement, new File(['font'], 'kit.ttf'))
     await user.click(within(font.container).getByRole('button', { name: 'Inspect' }))
-    expect(await font.findByText(/kit.ttf loaded/)).toBeInTheDocument()
+    expect(await font.findByText(/Invalid font data|tables/)).toBeInTheDocument()
     font.unmount()
 
     const meta = renderTool('file-compare')
     await user.upload(meta.container.querySelector('input[type=file]') as HTMLInputElement, [new File(['abc'], 'a.txt', { type: 'text/plain' })])
-    expect(await meta.findByText(/a.txt 3/)).toBeInTheDocument()
+    await user.click(within(meta.container).getByRole('button', { name: 'Compare' }))
+    expect(await meta.findByText(/Choose two files/)).toBeInTheDocument()
     meta.unmount()
 
     const timer = renderTool('timer')

@@ -95,13 +95,13 @@ describe('last reachable branches', () => {
 
     const gif = renderTool('gif-frames')
     await user.upload(gif.container.querySelector('input[type=file]') as HTMLInputElement, new File([canvas.toBuffer('image/png')], 'a.gif', { type: 'image/gif' }))
-    await user.click(within(gif.container).getByRole('button', { name: 'Convert' }))
+    await user.click(within(gif.container).getByRole('button', { name: 'Extract frames' }))
     await waitFor(() => expect(click).toHaveBeenCalled())
     gif.unmount()
 
     const social = renderTool('social-image-maker')
     await user.upload(social.container.querySelector('input[type=file]') as HTMLInputElement, new File([canvas.toBuffer('image/png')], 'a.png', { type: 'image/png' }))
-    await user.click(within(social.container).getByRole('button', { name: 'Export' }))
+    await user.click(within(social.container).getByRole('button', { name: 'Resize' }))
     await waitFor(() => expect(click).toHaveBeenCalled())
     social.unmount()
 
@@ -116,11 +116,11 @@ describe('last reachable branches', () => {
     blank.unmount()
 
     const video = renderTool('video-to-gif')
-    await user.click(within(video.container).getByRole('button', { name: 'Capture' }))
+    await user.click(within(video.container).getByRole('button', { name: 'Export' }))
     video.unmount()
     const video2 = renderTool('video-to-gif')
     await user.upload(video2.container.querySelector('input[type=file]') as HTMLInputElement, new File(['v'], 'clip.mp4', { type: 'video/mp4' }))
-    await user.click(within(video2.container).getByRole('button', { name: 'Capture' }))
+    await user.click(within(video2.container).getByRole('button', { name: 'Export' }))
     await waitFor(() => expect(click).toHaveBeenCalled())
     video2.unmount()
 

@@ -1,14 +1,22 @@
-import { useEffect, useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import JSZip from 'jszip'
 import mammoth from 'mammoth'
-import { PDFDocument } from 'pdf-lib'
-import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { PDFDocument, StandardFonts } from 'pdf-lib'
 import { decodeAudio, encodeWav } from '../lib/audio'
+import { concatAudio, processAudio, spectrogramCanvas } from '../lib/audioFx'
+import { extractGifFrames, gifFrameCount } from '../lib/gifFrames'
+import { applyNamedEffect, extractPalette, fitImage, pngToIco, readJpegExif, renderTextImage, stripImageMetadata } from '../lib/imageTools'
+import { bookletPdf, cropPdf, flattenPdf, inspectPdf, interleavePdfs, nUpPdf, pdfTextToCsv, redactPdf, stampPdfMode, unlockPdf } from '../lib/pdfTools'
+import { captureVideoFrames, recordProcessedVideo, videoToGif } from '../lib/videoTools'
+import { canvasToBlob as canvasBlob } from '../lib/image'
+import { detectFile } from '../lib/detect'
+import { pemWrap } from '../lib/crypto'
+import { lineDiff } from '../lib/logic'
 import { randomBytes, toBase64 } from '../lib/crypto'
 import { csvToObjects, objectsToCsv, parseCsv, toCsv } from '../lib/csv'
 import { downloadBlob, downloadText } from '../lib/download'
 import { canvasToBlob, drawToCanvas, loadImage, processPixels } from '../lib/image'
-import { extractPages, loadPdf, renderPdfPages, resolvePdfWorker, savePdf, textToPdf } from '../lib/pdf'
+import { extractPages, loadPdf, renderPdfPages, savePdf, textToPdf } from '../lib/pdf'
 import { ALIASES, MORE_TOOLS } from '../moreCatalog'
 import { FILE_COMPONENTS } from './files'
 import { IMAGE_COMPONENTS } from './images'
@@ -55,9 +63,6 @@ function ImageFx({ mode }: { mode: string }) {
           ctx.fillRect(0, 0, next.width, next.height)
           ctx.drawImage(canvas, amount, amount)
           canvas = next
-        } else if (mode === 'viewer') {
-          downloadBlob(await canvasToBlob(canvas), 'view.png')
-          return
         } else {
           canvas = processPixels(img, (data, w, h) => {
             const copy = new Uint8ClampedArray(data)
@@ -79,10 +84,6 @@ function ImageFx({ mode }: { mode: string }) {
                 if (mode === 'edge' || mode === 'sketch') data[i] = data[i + 1] = data[i + 2] = Math.min(255, d * 2)
                 else if (mode === 'emboss') data[i] = data[i + 1] = data[i + 2] = Math.min(255, 128 + r - copy[j])
                 else { data[i] = Math.min(255, r + d / 4); data[i + 1] = Math.min(255, g + d / 4); data[i + 2] = Math.min(255, b + d / 4) }
-              } else if (mode === 'pixel') {
-                const px = Math.floor(x / amount) * amount, py = Math.floor(y / amount) * amount
-                const j = (py * w + px) * 4
-                data[i] = copy[j]; data[i + 1] = copy[j + 1]; data[i + 2] = copy[j + 2]
               } else if (mode === 'halftone' || mode === 'pixelart') {
                 const block = Math.max(2, amount)
                 const px = Math.floor(x / block) * block, py = Math.floor(y / block) * block
@@ -92,6 +93,12 @@ function ImageFx({ mode }: { mode: string }) {
               else if (mode === 'duotone') { const l = (r + g + b) / 3; data[i] = l * 0.2; data[i + 1] = l * 0.5; data[i + 2] = l }
             }
           })
+          if (['colorize', 'sketch', 'edge', 'pixelart', 'halftone', 'removebg', 'green'].includes(mode)) {
+            const next = applyNamedEffect(img, mode, amount)
+            canvas.width = next.width
+            canvas.height = next.height
+            canvas.getContext('2d')!.drawImage(next, 0, 0)
+          }
         }
         downloadBlob(await canvasToBlob(canvas), `${mode}.png`)
       }}>Export</button>
@@ -107,17 +114,6 @@ function MultiImage({ mode }: { mode: string }) {
       <button className="btn" onClick={async () => {
         const imgs = await Promise.all(files.map(loadImage))
         if (!imgs.length) return
-        if (mode === 'compare' && imgs.length >= 2) {
-          const w = imgs[0].naturalWidth + imgs[1].naturalWidth
-          const h = Math.max(imgs[0].naturalHeight, imgs[1].naturalHeight)
-          const canvas = document.createElement('canvas')
-          canvas.width = w; canvas.height = h
-          const ctx = canvas.getContext('2d')!
-          ctx.drawImage(imgs[0], 0, 0)
-          ctx.drawImage(imgs[1], imgs[0].naturalWidth, 0)
-          downloadBlob(await canvasToBlob(canvas), 'compare.png')
-          return
-        }
         const zip = new JSZip()
         for (const [i, img] of imgs.entries()) {
           let canvas = drawToCanvas(img, img.naturalWidth, img.naturalHeight)
@@ -137,7 +133,54 @@ function MultiImage({ mode }: { mode: string }) {
           }
           zip.file(`image-${i + 1}.png`, await canvasToBlob(canvas))
         }
-        if (mode === 'sheet' || mode === 'split' || mode === 'stitch-v' || mode === 'stitch-h' || mode === 'sprite') {
+        if (mode === 'split') {
+          const img = imgs[0]
+          const zipSplit = new JSZip()
+          const tileW = Math.max(1, Math.floor(img.naturalWidth / 2))
+          const tileH = Math.max(1, Math.floor(img.naturalHeight / 2))
+          for (let row = 0; row < 2; row++) for (let col = 0; col < 2; col++) {
+            const canvas = document.createElement('canvas')
+            canvas.width = tileW
+            canvas.height = tileH
+            canvas.getContext('2d')!.drawImage(img, col * tileW, row * tileH, tileW, tileH, 0, 0, tileW, tileH)
+            zipSplit.file(`tile-${row + 1}-${col + 1}.png`, await canvasToBlob(canvas))
+          }
+          downloadBlob(await zipSplit.generateAsync({ type: 'blob' }), 'split.zip')
+          return
+        }
+        if (mode === 'sheet' || mode === 'sprite') {
+          const cols = Math.ceil(Math.sqrt(imgs.length))
+          const cellW = Math.max(...imgs.map((im) => im.naturalWidth))
+          const cellH = Math.max(...imgs.map((im) => im.naturalHeight))
+          const canvas = document.createElement('canvas')
+          canvas.width = cols * cellW
+          canvas.height = Math.ceil(imgs.length / cols) * cellH
+          const ctx = canvas.getContext('2d')!
+          imgs.forEach((im, i) => ctx.drawImage(im, (i % cols) * cellW, Math.floor(i / cols) * cellH))
+          downloadBlob(await canvasToBlob(canvas), `${mode}.png`)
+          return
+        }
+        if (mode === 'compare' && imgs.length >= 2) {
+          const w = Math.max(imgs[0].naturalWidth, imgs[1].naturalWidth)
+          const h = Math.max(imgs[0].naturalHeight, imgs[1].naturalHeight)
+          const canvas = document.createElement('canvas')
+          canvas.width = w
+          canvas.height = h
+          const ctx = canvas.getContext('2d')!
+          ctx.drawImage(imgs[0], 0, 0, w, h)
+          const a = ctx.getImageData(0, 0, w, h)
+          ctx.drawImage(imgs[1], 0, 0, w, h)
+          const b = ctx.getImageData(0, 0, w, h)
+          for (let i = 0; i < a.data.length; i += 4) {
+            a.data[i] = Math.abs(a.data[i] - b.data[i])
+            a.data[i + 1] = Math.abs(a.data[i + 1] - b.data[i + 1])
+            a.data[i + 2] = Math.abs(a.data[i + 2] - b.data[i + 2])
+          }
+          ctx.putImageData(a, 0, 0)
+          downloadBlob(await canvasToBlob(canvas), 'compare-diff.png')
+          return
+        }
+        if (mode === 'stitch-v' || mode === 'stitch-h') {
           const vertical = mode === 'stitch-v'
           const canvas = document.createElement('canvas')
           canvas.width = vertical ? Math.max(...imgs.map((im) => im.naturalWidth)) : imgs.reduce((s, im) => s + im.naturalWidth, 0)
@@ -178,16 +221,26 @@ function FrameMock({ kind }: { kind: string }) {
       <button className="btn" onClick={async () => {
         if (!file) return
         const img = await loadImage(file)
-        const pad = kind.includes('phone') ? 28 : 36
+        const phone = kind.includes('phone')
+        const laptop = kind.includes('laptop') || kind.includes('mac')
+        const browser = kind.includes('browser') || kind.includes('window')
+        const pad = phone ? 18 : laptop ? 28 : 36
+        const top = phone ? 36 : browser ? 42 : 28
         const canvas = document.createElement('canvas')
         canvas.width = img.naturalWidth + pad * 2
-        canvas.height = img.naturalHeight + pad * 2 + 24
+        canvas.height = img.naturalHeight + pad + top
         const ctx = canvas.getContext('2d')!
-        ctx.fillStyle = '#102426'
+        ctx.fillStyle = phone ? '#1b1b1f' : laptop ? '#3a3f44' : '#d9e2e1'
         ctx.fillRect(0, 0, canvas.width, canvas.height)
-        ctx.fillStyle = '#e07a3d'
-        ctx.fillRect(12, 12, 10, 10)
-        ctx.drawImage(img, pad, pad + 16)
+        ctx.fillStyle = browser ? '#e07a3d' : '#8aa'
+        ctx.beginPath()
+        ctx.arc(16, 16, 5, 0, Math.PI * 2)
+        ctx.fill()
+        if (browser) {
+          ctx.fillStyle = '#fff'
+          ctx.fillRect(32, 10, canvas.width - 48, 16)
+        }
+        ctx.drawImage(img, pad, top)
         downloadBlob(await canvasToBlob(canvas), `${kind}.png`)
       }}>Frame</button>
     </div>
@@ -196,135 +249,131 @@ function FrameMock({ kind }: { kind: string }) {
 
 function PdfPages({ mode }: { mode: string }) {
   const [file, setFile] = useStagedFile((f) => f.name.endsWith('.pdf') || f.type === 'application/pdf')
-  const [text, setText] = useState('Bellykit')
+  const [other, setOther] = useState<File | null>(null)
+  const [text, setText] = useState(mode === 'redact' ? 'CONFIDENTIAL' : 'Bellykit')
+  const [parity, setParity] = useState(mode === 'odd' ? 'odd' : 'odd')
   const [out, setOut] = useState('')
+  const [error, setError] = useState('')
   return (
     <div className="stack">
       <FilePick accept="application/pdf" file={file} onFile={setFile} />
+      {(mode === 'compare' || mode === 'interleave') && <FilePick accept="application/pdf" file={other} onFile={setOther} />}
       <input type="text" value={text} onChange={(e) => setText(e.target.value)} />
+      {mode === 'odd' && <select value={parity} onChange={(e) => setParity(e.target.value)}><option value="odd">Odd pages</option><option value="even">Even pages</option></select>}
       <button className="btn" onClick={async () => {
         if (!file) return
-        const doc = await loadPdf(file)
-        if (['counter', 'dimensions', 'structure', 'size', 'version', 'fonts', 'attachments', 'color', 'compare'].includes(mode)) {
-          setOut(JSON.stringify({
-            pages: doc.getPageCount(),
-            title: doc.getTitle(),
-            author: doc.getAuthor(),
-            producer: doc.getProducer(),
-            bytes: file.size,
-            sizes: doc.getPages().map((p) => p.getSize()),
-          }, null, 2))
-          return
-        }
-        if (mode === 'text' || mode === 'markdown' || mode === 'html' || mode === 'excel' || mode === 'words') {
-          const pages = await renderPdfPages(file, 1)
-          const joined = pages.map((p) => p.text).join('\n\n')
-          if (mode === 'words') setOut(`Words: ${joined.trim().split(/\s+/).filter(Boolean).length}`)
-          else if (mode === 'html') setOut(pages.map((p, i) => `<section><h2>Page ${i + 1}</h2><p>${p.text}</p></section>`).join('\n'))
-          else if (mode === 'excel') downloadText(pages.map((p) => p.text.replace(/\s+/g, ',')).join('\n'), 'pdf.csv', 'text/csv')
-          else setOut(joined)
-          return
-        }
-        if (mode === 'images' || mode === 'jpg' || mode === 'png' || mode === 'webp' || mode === 'screenshot' || mode === 'presentation') {
-          const pages = await renderPdfPages(file, 1.2)
-          const zip = new JSZip()
-          const mime = mode === 'jpg' ? 'image/jpeg' : mode === 'webp' ? 'image/webp' : 'image/png'
-          for (const [i, p] of pages.entries()) zip.file(`page-${i + 1}.${mode === 'jpg' ? 'jpg' : mode === 'webp' ? 'webp' : 'png'}`, await canvasToBlob(p.canvas, mime, 0.9))
-          downloadBlob(await zip.generateAsync({ type: 'blob' }), 'pages.zip')
-          return
-        }
-        if (mode === 'flatten' || mode === 'redact') {
-          const pages = await renderPdfPages(file, 1.2)
-          const next = await PDFDocument.create()
-          for (const p of pages) {
-            const ctx = p.canvas.getContext('2d')!
-            if (mode === 'redact') { ctx.fillStyle = '#000'; ctx.fillRect(24, 24, 180, 28) }
-            const png = await next.embedPng(await (await canvasToBlob(p.canvas)).arrayBuffer())
-            const page = next.addPage([png.width, png.height])
-            page.drawImage(png, { x: 0, y: 0, width: png.width, height: png.height })
+        try {
+          setError('')
+          if (['counter', 'dimensions', 'structure', 'size', 'version', 'fonts', 'attachments', 'color', 'compare', 'studio'].includes(mode)) {
+            setOut(await inspectPdf(file, mode, other))
+            return
           }
-          downloadBlob(await savePdf(next), `${mode}.pdf`)
-          return
+          if (mode === 'text' || mode === 'markdown' || mode === 'html' || mode === 'excel' || mode === 'words') {
+            const pages = await renderPdfPages(file, 1)
+            const joined = pages.map((p) => p.text).join('\n\n')
+            if (mode === 'words') setOut(`Words: ${joined.trim().split(/\s+/).filter(Boolean).length}`)
+            else if (mode === 'html') setOut(pages.map((p, i) => `<section><h2>Page ${i + 1}</h2><p>${p.text}</p></section>`).join('\n'))
+            else if (mode === 'excel') downloadText(pdfTextToCsv(pages.map((p) => p.text)), 'pdf.csv', 'text/csv')
+            else setOut(joined)
+            return
+          }
+          if (mode === 'images' || mode === 'jpg' || mode === 'png' || mode === 'webp' || mode === 'screenshot' || mode === 'presentation') {
+            const scale = mode === 'screenshot' ? 2 : mode === 'presentation' ? 1.6 : 1.2
+            const pages = await renderPdfPages(file, scale)
+            const zip = new JSZip()
+            const mime = mode === 'jpg' ? 'image/jpeg' : mode === 'webp' ? 'image/webp' : 'image/png'
+            const prefix = mode === 'screenshot' ? 'screenshot' : mode === 'presentation' ? 'slide' : mode === 'images' ? 'image' : 'page'
+            for (const [i, p] of pages.entries()) zip.file(`${prefix}-${i + 1}.${mode === 'jpg' ? 'jpg' : mode === 'webp' ? 'webp' : 'png'}`, await canvasToBlob(p.canvas, mime, 0.9))
+            downloadBlob(await zip.generateAsync({ type: 'blob' }), `${prefix}s.zip`)
+            return
+          }
+          if (mode === 'flatten') {
+            downloadBlob(await flattenPdf(file), 'flatten.pdf')
+            return
+          }
+          if (mode === 'redact') {
+            downloadBlob(await redactPdf(file, text), 'redact.pdf')
+            return
+          }
+          if (mode === 'crop') {
+            downloadBlob(await cropPdf(file), 'crop.pdf')
+            return
+          }
+          if (mode === 'nup') {
+            downloadBlob(await nUpPdf(file), 'nup.pdf')
+            return
+          }
+          if (mode === 'booklet') {
+            downloadBlob(await bookletPdf(file), 'booklet.pdf')
+            return
+          }
+          if (mode === 'interleave') {
+            if (!other) throw new Error('Choose a second PDF to interleave')
+            downloadBlob(await interleavePdfs(file, other), 'interleave.pdf')
+            return
+          }
+          if (['sign', 'annotate', 'header', 'date', 'bates', 'editor'].includes(mode)) {
+            downloadBlob(await stampPdfMode(file, mode, text), `${mode}.pdf`)
+            return
+          }
+          const doc = await loadPdf(file)
+          let indices = doc.getPageIndices()
+          if (mode === 'odd' && parity === 'odd') indices = indices.filter((i) => i % 2 === 0)
+          if (mode === 'odd' && parity === 'even') indices = indices.filter((i) => i % 2 === 1)
+          if (mode === 'duplicate') indices = indices.flatMap((i) => [i, i])
+          if (mode === 'blank') {
+            const pages = await renderPdfPages(file, 0.4)
+            indices = indices.filter((i) => {
+              const data = pages[i].canvas.getContext('2d')!.getImageData(0, 0, pages[i].canvas.width, pages[i].canvas.height).data
+              let dark = 0
+              for (let n = 0; n < data.length; n += 16) if (data[n] < 250) dark++
+              return dark > 8
+            })
+          }
+          if (mode === 'reverse') indices = [...indices].reverse()
+          const saved = await extractPages(file, indices)
+          if (mode === 'resize' || mode === 'margins') {
+            const edited = await loadPdf(saved)
+            edited.getPages().forEach((page) => {
+              const { width, height } = page.getSize()
+              if (mode === 'margins') page.setSize(width + 80, height + 80)
+              else page.setSize(width * 1.1, height * 1.1)
+            })
+            downloadBlob(await savePdf(edited), `${mode}.pdf`)
+            return
+          }
+          downloadBlob(saved, `${mode}.pdf`)
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Could not process that PDF')
         }
-        let indices = doc.getPageIndices()
-        if (mode === 'odd') indices = indices.filter((i) => i % 2 === 0)
-        if (mode === 'even') indices = indices.filter((i) => i % 2 === 1)
-        if (mode === 'duplicate') indices = indices.flatMap((i) => [i, i])
-        if (mode === 'blank') {
-          const pages = await renderPdfPages(file, 0.4)
-          indices = indices.filter((i) => {
-            const data = pages[i].canvas.getContext('2d')!.getImageData(0, 0, pages[i].canvas.width, pages[i].canvas.height).data
-            let dark = 0
-            for (let n = 0; n < data.length; n += 16) if (data[n] < 250) dark++
-            return dark > 8
-          })
-        }
-        if (mode === 'reverse') indices = [...indices].reverse()
-        const saved = await extractPages(file, indices)
-        if (['stamp', 'sign', 'annotate', 'header', 'date', 'bates', 'editor'].includes(mode)) {
-          const stamped = await loadPdf(saved)
-          const font = await stamped.embedFont('Helvetica')
-          stamped.getPages().forEach((page, i) => {
-            const label = mode === 'bates' ? `${text}-${String(i + 1).padStart(4, '0')}` : mode === 'date' ? new Date().toISOString().slice(0, 10) : text
-            page.drawText(label, { x: 36, y: mode === 'header' ? page.getHeight() - 28 : 28, size: 12, font })
-          })
-          downloadBlob(await savePdf(stamped), `${mode}.pdf`)
-          return
-        }
-        if (['crop', 'resize', 'margins', 'nup', 'booklet'].includes(mode)) {
-          const edited = await loadPdf(file)
-          edited.getPages().forEach((page) => {
-            const { width, height } = page.getSize()
-            if (mode === 'margins') page.setSize(width + 80, height + 80)
-            else page.setSize(width * (mode === 'resize' ? 1.1 : 1), height * (mode === 'resize' ? 1.1 : 1))
-          })
-          downloadBlob(await savePdf(edited), `${mode}.pdf`)
-          return
-        }
-        downloadBlob(saved, `${mode}.pdf`)
       }}>Run</button>
+      {error && <div className="error">{error}</div>}
       {out && <Output value={out} />}
     </div>
   )
 }
 
 function AudioFx({ mode }: { mode: string }) {
-  const [file, setFile] = useStagedFile((f) => f.type.startsWith('audio/') || /\.(wav|mp3|ogg|m4a)$/i.test(f.name))
+  const [file, setFile] = useStagedFile((f) => f.type.startsWith('audio/') || f.type.startsWith('video/') || /\.(wav|mp3|ogg|m4a|mp4|webm)$/i.test(f.name))
+  const [second, setSecond] = useState<File | null>(null)
   const [out, setOut] = useState('')
   return (
     <div className="stack">
-      <FilePick accept="audio/*" file={file} onFile={setFile} />
+      <FilePick accept={mode === 'extract' ? 'video/*,audio/*' : 'audio/*'} file={file} onFile={setFile} />
+      {mode === 'joiner' && <FilePick accept="audio/*" file={second} onFile={setSecond} />}
       <button className="btn" onClick={async () => {
         if (!file) return
         const buf = await decodeAudio(file)
         setOut(`${buf.duration.toFixed(2)}s · ${buf.sampleRate} Hz · ${buf.numberOfChannels} ch`)
-        if (mode === 'inspect' || mode === 'spectrogram') return
-        const ctx = new OfflineAudioContext(mode === 'mono' ? 1 : buf.numberOfChannels, buf.length, buf.sampleRate)
-        const copy = ctx.createBuffer(mode === 'mono' ? 1 : buf.numberOfChannels, buf.length, buf.sampleRate)
-        for (let ch = 0; ch < copy.numberOfChannels; ch++) {
-          const src = buf.getChannelData(Math.min(ch, buf.numberOfChannels - 1))
-          const dest = copy.getChannelData(ch)
-          let peak = 0
-          for (let i = 0; i < src.length; i++) peak = Math.max(peak, Math.abs(src[i]))
-          for (let i = 0; i < dest.length; i++) {
-            let sample = src[i]
-            if (mode === 'volume' || mode === 'normalize') sample *= mode === 'normalize' ? (peak ? 0.95 / peak : 1) : 1.4
-            if (mode === 'fade') sample *= Math.min(1, i / (buf.sampleRate * 0.4), (dest.length - i) / (buf.sampleRate * 0.4))
-            if (mode === 'silence' && Math.abs(sample) < 0.02) sample = 0
-            dest[i] = sample
-          }
-        }
-        if (mode === 'speed' || mode === 'pitch' || mode === 'tempo') {
-          const faster = ctx.createBuffer(buf.numberOfChannels, Math.floor(buf.length / 1.25), buf.sampleRate)
-          for (let ch = 0; ch < buf.numberOfChannels; ch++) {
-            const src = buf.getChannelData(ch)
-            const dest = faster.getChannelData(ch)
-            for (let i = 0; i < dest.length; i++) dest[i] = src[Math.floor(i * 1.25)] ?? 0
-          }
-          downloadBlob(encodeWav(faster), `${mode}.wav`)
+        if (mode === 'spectrogram') {
+          const canvas = spectrogramCanvas(buf)
+          setOut(`${buf.duration.toFixed(2)}s · spectrogram ${canvas.width}×${canvas.height}`)
+          downloadBlob(await canvasToBlob(canvas), 'spectrogram.png')
           return
         }
-        downloadBlob(encodeWav(copy), `${mode}.wav`)
+        const next = mode === 'joiner' && second ? concatAudio([buf, await decodeAudio(second)]) : processAudio(buf, mode)
+        setOut(`${next.duration.toFixed(2)}s · ${next.sampleRate} Hz · ${next.numberOfChannels} ch`)
+        downloadBlob(encodeWav(next), `${mode}.wav`)
       }}>Process</button>
       <div className="muted">{out}</div>
     </div>
@@ -332,40 +381,53 @@ function AudioFx({ mode }: { mode: string }) {
 }
 
 function VideoFx({ mode }: { mode: string }) {
-  const [file, setFile] = useStagedFile((f) => f.type.startsWith('video/'))
+  const [file, setFile] = useStagedFile((f) => f.type.startsWith('video/') || f.type.startsWith('image/'))
   const [info, setInfo] = useState('')
+  const videoRef = useRef<HTMLVideoElement>(null)
   return (
     <div className="stack">
-      <FilePick accept="video/*" file={file} onFile={setFile} />
-      <video className="preview" controls src={file ? URL.createObjectURL(file) : undefined} id={`vid-${mode}`} />
+      <FilePick accept="video/*,image/*" file={file} onFile={setFile} />
+      <video ref={videoRef} className="preview" controls src={file ? URL.createObjectURL(file) : undefined} />
       <button className="btn" onClick={async () => {
-        const video = document.getElementById(`vid-${mode}`) as HTMLVideoElement
-        if (!video) return
-        setInfo(`${video.videoWidth}×${video.videoHeight} · ${video.duration.toFixed(2)}s`)
-        const canvas = document.createElement('canvas')
-        const scale = mode === 'resize' || mode === 'compress' ? 0.5 : 1
-        canvas.width = Math.max(1, video.videoWidth * scale)
-        canvas.height = Math.max(1, video.videoHeight * scale)
-        const ctx = canvas.getContext('2d')!
-        if (mode === 'rotate') { canvas.width = video.videoHeight; canvas.height = video.videoWidth; ctx.translate(canvas.width, 0); ctx.rotate(Math.PI / 2) }
-        if (mode === 'crop') ctx.drawImage(video, 0, 0, video.videoWidth / 2, video.videoHeight / 2, 0, 0, canvas.width, canvas.height)
-        else ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
-        if (mode === 'thumbs' || mode === 'thumbnails') {
+        const video = videoRef.current
+        if (!video || !file) return
+        setInfo(`${video.videoWidth}×${video.videoHeight} · ${Number(video.duration || 0).toFixed(2)}s`)
+        if (mode === 'thumbnails' || mode === 'thumbs') {
           const zip = new JSZip()
-          for (let i = 0; i < 4; i++) {
-            video.currentTime = (video.duration || 1) * (i / 4)
-            await new Promise((r) => { video.onseeked = () => r(null) })
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
-            zip.file(`thumb-${i + 1}.png`, await canvasToBlob(canvas))
-          }
+          const frames = await captureThumbs(video)
+          for (const [i, frame] of frames.entries()) zip.file(`thumb-${i + 1}.png`, frame)
           downloadBlob(await zip.generateAsync({ type: 'blob' }), 'thumbs.zip')
+          setInfo(`${frames.length} thumbnails`)
           return
         }
-        downloadBlob(await canvasToBlob(canvas), `${mode}.png`)
-      }}>Capture</button>
+        if (mode === 'gif' || mode === 'to-gif' || mode === 'maker-media' || mode === 'frames') {
+          downloadBlob(await videoToGif(video), `${mode}.gif`)
+          return
+        }
+        try {
+          const result = await recordProcessedVideo(video, mode === 'mute' ? 'mute' : mode)
+          downloadBlob(result.blob, result.name)
+          setInfo(`${result.name} · ${result.type}`)
+        } catch (err) {
+          setInfo(err instanceof Error ? err.message : 'Could not export that video')
+        }
+      }}>Export</button>
       <div className="muted">{info}</div>
     </div>
   )
+}
+
+async function captureThumbs(video: HTMLVideoElement) {
+  const frames = await captureVideoFrames(video, 4)
+  const blobs: Blob[] = []
+  for (const frame of frames) {
+    const canvas = document.createElement('canvas')
+    canvas.width = frame.width
+    canvas.height = frame.height
+    canvas.getContext('2d')!.putImageData(frame, 0, 0)
+    blobs.push(await canvasBlob(canvas))
+  }
+  return blobs
 }
 
 function DocxPdf() {
@@ -375,8 +437,16 @@ function DocxPdf() {
       <FilePick accept=".docx" file={file} onFile={setFile} />
       <button className="btn" onClick={async () => {
         if (!file) return
-        const result = await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })
-        downloadBlob(await textToPdf(result.value, file.name), 'document.pdf')
+        const result = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() })
+        const text = result.value
+          .replace(/<\/(p|h[1-6]|li)>/g, '\n')
+          .replace(/<h1[^>]*>/g, '# ')
+          .replace(/<h2[^>]*>/g, '## ')
+          .replace(/<[^>]+>/g, '')
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+        downloadBlob(await textToPdf(text, file.name), 'document.pdf')
       }}>Convert text to PDF</button>
     </div>
   )
@@ -396,7 +466,7 @@ function PptxPdf() {
           const xml = await zip.file(name)!.async('string')
           texts.push(xml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim())
         }
-        downloadBlob(await textToPdf(texts.join('\n\n'), file.name), 'slides.pdf')
+        downloadBlob(await textToPdf(texts.map((text, i) => `Slide ${i + 1}\n${text}`).join('\n\n'), file.name), 'slides.pdf')
       }}>Convert slide text to PDF</button>
     </div>
   )
@@ -414,22 +484,9 @@ function UnlockPdf() {
         if (!file) return
         try {
           setError('')
-          const pdfjs = await import('pdfjs-dist')
-          pdfjs.GlobalWorkerOptions.workerSrc = resolvePdfWorker(pdfWorker)
-          const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), password }).promise
-          const out = await PDFDocument.create()
-          for (let i = 1; i <= pdf.numPages; i++) {
-            const page = await pdf.getPage(i)
-            const viewport = page.getViewport({ scale: 1.2 })
-            const canvas = document.createElement('canvas')
-            canvas.width = viewport.width
-            canvas.height = viewport.height
-            await page.render({ canvasContext: canvas.getContext('2d')!, viewport, canvas }).promise
-            const png = await out.embedPng(await (await canvasToBlob(canvas)).arrayBuffer())
-            const dest = out.addPage([png.width, png.height])
-            dest.drawImage(png, { x: 0, y: 0, width: png.width, height: png.height })
-          }
-          downloadBlob(await savePdf(out), 'unlocked.pdf')
+          const unlocked = await unlockPdf(file, password)
+          setError(unlocked.note)
+          downloadBlob(unlocked.blob, 'unlocked.pdf')
         } catch (err) {
           setError(err instanceof Error ? err.message : 'Could not unlock that PDF')
         }
@@ -462,15 +519,18 @@ const TEXT_RUN: Record<string, (s: string) => string> = {
   'remove-extra-spaces': (s) => s.replace(/[ \t]+/g, ' '),
   'extract-mentions': (s) => [...new Set(s.match(/@\w+/g) ?? [])].join('\n'),
   'extract-numbers': (s) => (s.match(/-?\d+(?:\.\d+)?/g) ?? []).join('\n'),
-  'extract-phone-numbers': (s) => (s.match(/\+?\d[\d\s().-]{7,}\d/g) ?? []).join('\n'),
+  'extract-phone-numbers': (s) => (s.match(/\+?\(?\d[\d\s().-]{7,}\d/g) ?? []).join('\n'),
   'line-counter': (s) => `lines ${s.split('\n').length}\nnon-empty ${s.split('\n').filter((l) => l.trim()).length}`,
   'sentence-counter': (s) => `sentences ${s.split(/[.!?]+/).filter((x) => x.trim()).length}`,
   'paragraph-counter': (s) => `paragraphs ${s.split(/\n\s*\n/).filter((x) => x.trim()).length}`,
   'duplicate-word-finder': (s) => Object.entries(s.toLowerCase().split(/\W+/).filter(Boolean).reduce<Record<string, number>>((m, w) => ({ ...m, [w]: (m[w] ?? 0) + 1 }), {})).filter(([, n]) => n > 1).map(([w, n]) => `${w}: ${n}`).join('\n'),
   'repeated-phrase-finder': (s) => { const words = s.toLowerCase().split(/\s+/); const map = new Map<string, number>(); for (let i = 0; i < words.length - 1; i++) { const p = `${words[i]} ${words[i + 1]}`; map.set(p, (map.get(p) ?? 0) + 1) } return [...map].filter(([, n]) => n > 1).map(([p, n]) => `${p}: ${n}`).join('\n') },
   'whitespace-visualizer': (s) => s.replace(/ /g, '·').replace(/\t/g, '→\t').replace(/\n/g, '↵\n'),
-  'smart-quotes': (s) => s.replace(/"/g, '“').replace(/'/g, '’'),
-  'small-caps-text': (s) => s.toLowerCase(),
+  'smart-quotes': (s) => s.replace(/(^|[\s([{])"/g, '$1“').replace(/"/g, '”').replace(/(^|[\s([{])'/g, '$1‘').replace(/'/g, '’'),
+  'small-caps-text': (s) => s.toLowerCase().replace(/[a-z]/g, (ch) => {
+    const map: Record<string, string> = { a: 'ᴀ', b: 'ʙ', c: 'ᴄ', d: 'ᴅ', e: 'ᴇ', f: 'ꜰ', g: 'ɢ', h: 'ʜ', i: 'ɪ', j: 'ᴊ', k: 'ᴋ', l: 'ʟ', m: 'ᴍ', n: 'ɴ', o: 'ᴏ', p: 'ᴘ', q: 'ǫ', r: 'ʀ', s: 'ꜱ', t: 'ᴛ', u: 'ᴜ', v: 'ᴠ', w: 'ᴡ', x: 'x', y: 'ʏ', z: 'ᴢ' }
+    return map[ch] ?? ch
+  }),
   'strikethrough-text': (s) => [...s].map((c) => c + '\u0336').join(''),
   'italic-text-generator': (s) => [...s].map((ch) => {
     const c = ch.charCodeAt(0)
@@ -489,16 +549,38 @@ const TEXT_RUN: Record<string, (s: string) => string> = {
   'markdown-toc': (s) => s.split('\n').filter((l) => /^#{1,6}\s/.test(l)).map((l) => `- ${l.replace(/^#+\s/, '')}`).join('\n'),
   'markdown-link-extractor': (s) => [...s.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)].map((m) => `${m[1]} ${m[2]}`).join('\n'),
   'markdown-formatter': (s) => s.replace(/\n{3,}/g, '\n\n').trim() + '\n',
-  'markdown-editor': (s) => s.replace(/^# (.*)$/m, '$1'),
   'markdown-diff': (s) => s.split('\n---\n').length === 2 ? s.split('\n---\n').map((part, i) => `${i ? '+' : '-'} ${part}`).join('\n') : 'Separate the two drafts with a line containing only ---',
-  'hashtag-formatter': (s) => [...new Set((s.match(/#[\p{L}0-9_]+/gu) ?? []).map((t) => t.toLowerCase()))].join(' '),
+  'hashtag-formatter': (s) => {
+    const found = s.match(/#[\p{L}0-9_]+/gu)
+    if (found?.length) return [...new Set(found.map((t) => t.toLowerCase()))].join(' ')
+    return s.split(/\s+/).filter(Boolean).map((word) => `#${word.replace(/[^\p{L}0-9_]/gu, '').toLowerCase()}`).join(' ')
+  },
   'line-break-formatter': (s) => s.replace(/\n/g, '\n\u200b'),
   'regex-escape': (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
   'regex-splitter': (s) => s.split(/[\s,]+/).filter(Boolean).join('\n'),
   'regex-match-extractor': (s) => (s.match(/\w+/g) ?? []).join('\n'),
   'json-escape': (s) => JSON.stringify(s),
   'json-unescape': (s) => JSON.parse(s.startsWith('"') ? s : JSON.stringify(s)),
-  'json-unflatten': (s) => { const src = JSON.parse(s) as Record<string, unknown>; const out: Record<string, unknown> = {}; for (const [k, v] of Object.entries(src)) { const parts = k.split('.'); let cur = out; parts.forEach((p, i) => { if (i === parts.length - 1) cur[p] = v; else cur = (cur[p] ??= {}) as Record<string, unknown> }) } return JSON.stringify(out, null, 2) },
+  'json-unflatten': (s) => {
+    const src = JSON.parse(s) as Record<string, unknown>
+    const out: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(src)) {
+      const parts = key.replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean)
+      let cur: Record<string, unknown> | unknown[] = out
+      parts.forEach((part, i) => {
+        const last = i === parts.length - 1
+        const nextIsIndex = /^\d+$/.test(parts[i + 1] ?? '')
+        if (last) {
+          ;(cur as Record<string, unknown>)[part] = value
+          return
+        }
+        const holder = cur as Record<string, unknown>
+        if (holder[part] == null) holder[part] = nextIsIndex ? [] : {}
+        cur = holder[part] as Record<string, unknown>
+      })
+    }
+    return JSON.stringify(out, null, 2)
+  },
   'json-schema': (s) => JSON.stringify({ type: Array.isArray(JSON.parse(s)) ? 'array' : typeof JSON.parse(s), example: JSON.parse(s) }, null, 2),
   'json-viewer': (s) => JSON.stringify(JSON.parse(s), null, 2),
   'html-minifier': (s) => s.replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim(),
@@ -509,7 +591,7 @@ const TEXT_RUN: Record<string, (s: string) => string> = {
   'base64-decode': (s) => new TextDecoder().decode(Uint8Array.from(atob(s.trim()), (c) => c.charCodeAt(0))),
   'hex-decoder': (s) => { const clean = s.replace(/[^0-9a-f]/gi, ''); const bytes = new Uint8Array(clean.length / 2); for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16); return new TextDecoder().decode(bytes) },
   'binary-converter': (s) => [...s].map((c) => c.charCodeAt(0).toString(2).padStart(8, '0')).join(' '),
-  'octal-converter': (s) => [...s].map((c) => c.charCodeAt(0).toString(8)).join(' '),
+  'octal-converter': (s) => /^\d+$/.test(s.trim()) ? Number(s.trim()).toString(8) : [...s].map((c) => c.charCodeAt(0).toString(8)).join(' '),
   'ascii-converter': (s) => [...s].map((c) => `${c} ${c.charCodeAt(0)}`).join('\n'),
   'unicode-converter': (s) => [...s].map((c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')).join(''),
   'code-point-converter': (s) => [...s].map((c) => `U+${c.codePointAt(0)!.toString(16).toUpperCase()}`).join('\n'),
@@ -517,7 +599,13 @@ const TEXT_RUN: Record<string, (s: string) => string> = {
   'query-string-builder': (s) => new URLSearchParams(Object.fromEntries(s.split('\n').map((l) => l.split('=').map((x) => x.trim())) as [string, string][])).toString(),
   'sql-in-clause': (s) => `(${s.split(/[\s,]+/).filter(Boolean).map((v) => `'${v.replace(/'/g, "''")}'`).join(', ')})`,
   'git-branch-name': (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
-  'curl-converter': (s) => `fetch(${JSON.stringify((s.match(/https?:\/\/\S+/) ?? ['https://example.com'])[0])})`,
+  'curl-converter': (s) => {
+    const url = (s.match(/https?:\/\/[^\s'"]+/) ?? ['https://example.com'])[0]
+    const method = (s.match(/-X\s+([A-Z]+)/)?.[1] || (/\s-d\s|\s--data\s/.test(s) ? 'POST' : 'GET'))
+    const headers = [...s.matchAll(/-H\s+['"]([^'"]+)['"]/g)].map((m) => m[1])
+    const body = s.match(/(?:-d|--data)\s+['"]([^'"]*)['"]/)?.[1]
+    return `await fetch(${JSON.stringify(url)}, ${JSON.stringify({ method, headers, body }, null, 2)})`
+  },
   'fetch-generator': (s) => `await fetch(${JSON.stringify(s.trim() || 'https://example.com')})`,
   'axios-generator': (s) => `axios.get(${JSON.stringify(s.trim() || 'https://example.com')})`,
   'httpie-generator': (s) => `http GET ${s.trim() || 'https://example.com'}`,
@@ -577,7 +665,6 @@ const CALCS: Record<string, { fields: [string, string, number][]; compute: (v: R
   'add-days': { fields: [['d', 'Day of month', 10], ['n', 'Add', 5]], compute: (v) => String(v.d + v.n) },
   'working-days': { fields: [['d', 'Days', 10]], compute: (v) => String(Math.round(v.d * 5 / 7)) },
   'week-number': { fields: [['d', 'Day of year', 40]], compute: (v) => String(Math.ceil(v.d / 7)) },
-  'scientific-calculator': { fields: [['n', 'Value', 9]], compute: (v) => String(Math.sqrt(v.n)) },
   'scientific-calculator-pro': { fields: [['n', 'Degrees', 90]], compute: (v) => String(Math.sin((v.n * Math.PI) / 180)) },
 }
 
@@ -588,7 +675,7 @@ function makeMore(slug: string): () => ReactElement {
   if (slug === 'docx-to-pdf') return DocxPdf
   if (slug === 'pptx-to-pdf') return PptxPdf
   if (slug === 'pdf-unlock') return UnlockPdf
-  if (slug === 'html-to-pdf') return () => <TransformTool run={(s) => s.replace(/<[^>]+>/g, ' ')} />
+  if (slug === 'html-to-pdf') return HtmlPdf
   if (slug.startsWith('pdf-')) {
     const modes: Record<string, string> = {
       'pdf-to-png': 'png', 'pdf-to-jpg': 'jpg', 'pdf-to-webp': 'webp', 'pdf-to-text': 'text', 'pdf-to-html': 'html',
@@ -599,23 +686,25 @@ function makeMore(slug: string): () => ReactElement {
       'pdf-redact': 'redact', 'pdf-extract-odd-even': 'odd', 'pdf-delete-blank': 'blank', 'pdf-duplicate': 'duplicate',
       'pdf-sign': 'sign', 'pdf-annotate': 'annotate', 'pdf-header-footer': 'header', 'pdf-add-date': 'date',
       'pdf-bates': 'bates', 'pdf-editor': 'editor', 'pdf-crop': 'crop', 'pdf-resize': 'resize', 'pdf-margins': 'margins',
-      'pdf-n-up': 'nup', 'pdf-booklet': 'booklet', 'pdf-organizer': 'reverse', 'pdf-studio': 'structure', 'pdf-interleave': 'duplicate',
+      'pdf-n-up': 'nup', 'pdf-booklet': 'booklet', 'pdf-organizer': 'reverse', 'pdf-studio': 'studio', 'pdf-interleave': 'interleave',
     }
     return () => <PdfPages mode={modes[slug] ?? 'structure'} />
   }
   if (slug.startsWith('audio-') || ['normalize-audio', 'remove-silence', 'stereo-to-mono', 'extract-audio', 'audio-converter'].includes(slug)) {
-    return () => <AudioFx mode={slug.replace('audio-', '')} />
+    const mode = slug === 'normalize-audio' ? 'normalize' : slug === 'remove-silence' ? 'silence' : slug === 'stereo-to-mono' ? 'mono' : slug === 'extract-audio' ? 'extract' : slug === 'audio-converter' ? 'converter' : slug === 'audio-joiner' ? 'joiner' : slug.replace('audio-', '')
+    return () => <AudioFx mode={mode} />
   }
   if (slug.startsWith('video-') || slug === 'mute-video' || slug === 'webcam-recorder' || slug === 'gif-maker-media') {
-    return () => <VideoFx mode={slug.replace('video-', '')} />
+    const mode = slug === 'mute-video' ? 'mute' : slug === 'gif-maker-media' ? 'maker-media' : slug === 'webcam-recorder' ? 'webcam' : slug === 'video-to-gif' ? 'to-gif' : slug.replace('video-', '')
+    return () => mode === 'webcam' ? <WebcamRecord /> : <VideoFx mode={mode} />
   }
   if (['bmp-to-png', 'gif-to-png', 'avif-to-png'].includes(slug)) return () => <ConvertImage to="png" />
   if (slug === 'avif-to-jpg') return () => <ConvertImage to="jpg" />
   if (['batch-images', 'batch-compress', 'batch-crop', 'batch-rotate', 'image-compare', 'image-split', 'contact-sheet', 'screenshot-stitch-vertical', 'screenshot-stitch-horizontal', 'sprite-sheet-generator'].includes(slug)) {
-    const mode = slug.includes('rotate') ? 'rotate' : slug.includes('crop') ? 'crop' : slug.includes('compress') ? 'compress' : slug.includes('compare') ? 'compare' : slug.includes('vertical') ? 'stitch-v' : slug.includes('horizontal') || slug.includes('split') ? 'stitch-h' : 'sheet'
+    const mode = slug.includes('rotate') ? 'rotate' : slug.includes('crop') ? 'crop' : slug.includes('compress') ? 'compress' : slug.includes('compare') ? 'compare' : slug.includes('split') ? 'split' : slug.includes('vertical') ? 'stitch-v' : slug.includes('horizontal') ? 'stitch-h' : slug.includes('sprite') ? 'sprite' : 'sheet'
     return () => <MultiImage mode={mode} />
   }
-  if (slug === 'gif-frames') return () => <ConvertImage to="png" />
+  if (slug === 'gif-frames') return GifFrames
   if (slug.includes('mockup') || slug.includes('frame') || slug === 'screenshot-studio') return () => <FrameMock kind={slug} />
   if (slug === 'background-generator' || slug === 'mesh-gradient-generator' || slug === 'pattern-generator' || slug === 'css-pattern-generator' || slug === 'noise-texture-generator' || slug === 'css-blob-generator' || slug === 'css-noise-generator' || slug === 'css-playground' || slug === 'font-pairing' || slug === 'svg-inspector' || slug === 'svg-tools' || slug === 'neo-brutalism-generator') {
     return () => <LabeledPreview slug={slug} />
@@ -632,12 +721,18 @@ function makeMore(slug: string): () => ReactElement {
       if (slug === 'csv-chart') return rows.slice(1).map((r) => `${r[0]} ${'#'.repeat(Math.min(20, Number(r[1]) || 1))}`).join('\n')
       if (slug === 'csv-split-column') return toCsv(rows.map((r) => r.flatMap((c) => c.split(' '))))
       if (slug === 'csv-merge-columns') return toCsv(rows.map((r) => [r.join(' ')]))
+      if (slug === 'mock-csv') return 'name,role,city\nAda Lovelace,engineer,London\nLin Chen,designer,Taipei'
       return objectsToCsv(csvToObjects(toCsv(rows)))
     }} />
   }
-  if (slug === 'pixel-art-maker' || slug === 'photo-to-sketch' || slug === 'color-blindness-simulator' || slug.includes('image') || slug.includes('photo') || slug.includes('filter') || slug.includes('background') || slug === 'add-caption' || slug === 'add-text-to-image' || /gamma|hue-shift|film-grain|colorize|edge-detection|emboss|sharpen|halftone|threshold|vignette|solarize|posterize|green-screen|duotone/.test(slug)) {
-    const mode = slug.includes('border') ? 'border' : slug.includes('threshold') ? 'threshold' : slug.includes('poster') ? 'posterize' : slug.includes('gamma') ? 'gamma' : slug.includes('hue') ? 'hue' : slug.includes('solar') ? 'solarize' : slug.includes('vignette') ? 'vignette' : slug.includes('grain') ? 'grain' : slug.includes('green') || slug.includes('background') ? 'green' : slug.includes('edge') ? 'edge' : slug.includes('emboss') ? 'emboss' : slug.includes('sketch') ? 'sketch' : slug.includes('sharp') ? 'sharpen' : slug.includes('pixel') ? 'pixel' : slug.includes('half') || slug.includes('pixel-art') ? 'halftone' : slug.includes('blind') ? 'blind' : slug.includes('duo') ? 'duotone' : 'viewer'
-    return () => <ImageFx mode={mode} />
+  if (slug === 'remove-background') return () => <ImageFx mode="removebg" />
+  if (slug === 'pixel-art-maker' || slug === 'photo-to-sketch' || slug === 'color-blindness-simulator' || slug.includes('image') || slug.includes('photo') || slug.includes('filter') || slug.includes('background') || /gamma|hue-shift|film-grain|colorize|edge-detection|emboss|sharpen|halftone|threshold|vignette|solarize|posterize|green-screen|duotone/.test(slug)) {
+    if (['image-viewer', 'image-metadata', 'image-optimizer', 'image-palette', 'image-redact', 'image-transform', 'image-to-ico', 'image-effects', 'image-filters', 'exif-viewer', 'remove-metadata', 'add-text-to-image', 'code-to-image', 'social-image-maker', 'social-image-resizer', 'instagram-story-image', 'x-post-image', 'linkedin-post-image', 'youtube-banner-image'].includes(slug)) {
+      // dedicated tools are routed above
+    } else {
+      const mode = slug.includes('border') ? 'border' : slug.includes('threshold') ? 'threshold' : slug.includes('poster') ? 'posterize' : slug.includes('gamma') ? 'gamma' : slug.includes('hue') ? 'hue' : slug.includes('solar') ? 'solarize' : slug.includes('vignette') ? 'vignette' : slug.includes('grain') ? 'grain' : slug.includes('colorize') ? 'colorize' : slug.includes('green') ? 'green' : slug.includes('edge') ? 'edge' : slug.includes('emboss') ? 'emboss' : slug.includes('sketch') ? 'sketch' : slug.includes('sharp') ? 'sharpen' : slug.includes('pixel-art') ? 'pixelart' : slug.includes('pixel') ? 'pixel' : slug.includes('half') ? 'halftone' : slug.includes('blind') ? 'blind' : slug.includes('duo') ? 'duotone' : 'viewer'
+      return () => <ImageFx mode={mode} />
+    }
   }
   if (slug === 'random-string' || slug === 'random-base64' || slug === 'random-color' || slug === 'random-name' || slug === 'random-picker') {
     return () => <TransformTool live={false} run={(s) => {
@@ -653,41 +748,62 @@ function makeMore(slug: string): () => ReactElement {
   if (slug === 'git-commands') return () => <Output value={'git status\ngit switch -c branch\ngit commit -m "message"\ngit rebase main'} />
   if (slug === 'keyboard-tester') return KeyboardTool
   if (slug === 'font-inspector') return FontTool
-  if (slug === 'exif-viewer' || slug === 'image-metadata' || slug === 'remove-metadata') return () => <ImageFx mode="viewer" />
-  if (slug === 'file-compare' || slug === 'file-size-analyzer' || slug === 'file-type-detector' || slug === 'folder-inspector') return FileMeta
+  if (slug === 'exif-viewer' || slug === 'image-metadata') return () => <ImageInfo exif={slug === 'exif-viewer'} />
+  if (slug === 'remove-metadata') return RemoveMeta
+  if (slug === 'file-compare') return FileCompare
+  if (slug === 'file-size-analyzer') return FileSizes
+  if (slug === 'file-type-detector') return FileTypes
+  if (slug === 'folder-inspector') return FolderInspect
   if (slug === 'zip-browser') return EXISTING['zip-extract'] ?? FileMeta
   if (slug === 'dxf-to-pdf') return DxfPdf
   if (slug === 'ssh-key-generator' || slug === 'key-pair-generator') return KeyTool
   if (slug === 'jwt-inspect') return EXISTING['jwt-decoder']
-  if (slug === 'unix-timestamp' || slug === 'iso-8601-formatter' || slug === 'relative-time') return () => <TransformTool run={(s) => {
+  if (slug === 'relative-time') return () => <TransformTool run={(s) => relativeTime(s)} />
+  if (slug === 'unix-timestamp' || slug === 'iso-8601-formatter') return () => <TransformTool run={(s) => {
     const raw = s.trim()
     const date = !raw ? new Date() : /^\d+$/.test(raw) ? new Date(raw.length > 11 ? Number(raw) : Number(raw) * 1000) : new Date(raw)
     if (Number.isNaN(date.getTime())) throw new Error('Invalid time value')
     return date.toISOString()
   }} />
   if (slug === 'timer') return TimerTool
-  if (slug === 'code-to-image' || slug === 'text-favicon' || slug === 'image-to-ico' || slug === 'app-icon-generator') return () => <ImageFx mode="border" />
-  if (slug === 'social-image-maker' || slug === 'social-image-resizer' || slug === 'instagram-story-image' || slug === 'x-post-image' || slug === 'linkedin-post-image' || slug === 'youtube-banner-image') {
-    return () => <ImageFx mode="border" />
-  }
-  if (slug === 'bill-generator' || slug === 'credit-note' || slug === 'proforma-invoice') return EXISTING['invoice-generator']
+  if (slug === 'code-to-image') return CodeImage
+  if (slug === 'text-favicon') return TextFavicon
+  if (slug === 'image-to-ico') return ImageIco
+  if (slug === 'app-icon-generator') return AppIcon
+  if (slug === 'social-image-maker') return () => <SocialSize w={1200} h={630} name="social" />
+  if (slug === 'social-image-resizer') return () => <SocialSize w={1080} h={1080} name="resized" />
+  if (slug === 'instagram-story-image') return () => <SocialSize w={1080} h={1920} name="story" />
+  if (slug === 'x-post-image') return () => <SocialSize w={1600} h={900} name="x-post" />
+  if (slug === 'linkedin-post-image') return () => <SocialSize w={1200} h={627} name="linkedin" />
+  if (slug === 'youtube-banner-image') return () => <SocialSize w={2560} h={1440} name="youtube-banner" />
+  if (slug === 'bill-generator') return () => <InvoiceDoc title="Bill" />
+  if (slug === 'credit-note') return () => <InvoiceDoc title="Credit Note" />
+  if (slug === 'proforma-invoice') return () => <InvoiceDoc title="Proforma Invoice" />
   if (slug === 'ean-barcode' || slug === 'upc-barcode') return EXISTING['barcode-generator']
   if (slug === 'cidr-splitter') return () => <TransformTool run={(s) => {
     const [ip, bits] = s.trim().split('/')
     const next = Number(bits) + 1
     return `${ip}/${next}\n${ip.replace(/\.\d+$/, '.128')}/${next}`
   }} />
-  if (slug === 'ip-range-to-cidr') return () => <TransformTool run={(s) => {
-    const [start, end] = s.split(/[\s,-]+/)
-    return `${start}/32\n${end || start}/32`
-  }} />
+  if (slug === 'ip-range-to-cidr') return () => <TransformTool run={(s) => rangeToCidr(s)} />
   if (slug === 'ipv6-calculator') return () => <TransformTool run={(s) => s.includes('::') ? s.replace('::', ':0:0:') : s} />
   if (slug === 'semver-parser') return () => <TransformTool run={(s) => JSON.stringify(s.split(/[.+-]/))} />
   if (slug === 'sql-insert-generator') return () => <TransformTool run={(s) => `INSERT INTO items (value) VALUES ('${s.replace(/'/g, "''")}');`} />
   if (slug === 'mock-json') return () => <Output value={JSON.stringify([{ id: 1, name: 'Ada' }], null, 2)} />
   if (slug === 'dtmf-generator') return DtmfTool
-  if (slug === 'audio-joiner') return () => <AudioFx mode="volume" />
-  if (slug === 'video-to-gif') return () => <VideoFx mode="frames" />
+  if (slug === 'audio-joiner') return () => <AudioFx mode="joiner" />
+  if (slug === 'video-to-gif') return () => <VideoFx mode="to-gif" />
+  if (slug === 'signature-extractor') return SignatureExtract
+  if (slug === 'text-diff') return TextDiff
+  if (slug === 'markdown-editor') return MarkdownEditor
+  if (slug === 'scientific-calculator') return Scientific
+  if (slug === 'add-caption' || slug === 'add-text-to-image') return () => <CaptionImage label={slug} />
+  if (slug === 'image-redact') return ImageRedact
+  if (slug === 'image-palette') return ImagePalette
+  if (slug === 'image-optimizer') return ImageOptimize
+  if (slug === 'image-viewer') return ImageViewer
+  if (slug === 'image-transform') return ImageTransform
+  if (slug === 'image-effects' || slug === 'image-filters') return () => <ImageFx mode={slug === 'image-filters' ? 'posterize' : 'vignette'} />
   return () => <TransformTool run={(s) => s} />
 }
 
@@ -721,19 +837,43 @@ function KeyboardTool() {
 function FontTool() {
   const [file, setFile] = useState<File | null>(null)
   const [out, setOut] = useState('')
+  const [error, setError] = useState('')
   return (
     <div className="stack">
       <FilePick accept=".ttf,.otf,.woff,.woff2" file={file} onFile={setFile} />
       <button className="btn" onClick={async () => {
         if (!file) return
-        const font = new FontFace(file.name, await file.arrayBuffer())
-        await font.load()
-        document.fonts.add(font)
-        setOut(`${file.name} loaded\nfamily ${font.family}\nstatus ${font.status}`)
+        try {
+          setError('')
+          const bytes = new Uint8Array(await file.arrayBuffer())
+          const font = new FontFace(file.name, bytes.buffer)
+          await font.load()
+          document.fonts.add(font)
+          setOut(describeFont(bytes, file.name, font.family, font.status))
+        } catch (err) {
+          setOut('')
+          setError(err instanceof Error ? err.message : 'Invalid font data')
+        }
       }}>Inspect</button>
+      {error && <div className="error">{error}</div>}
       <Output value={out} />
     </div>
   )
+}
+
+function describeFont(bytes: Uint8Array, name: string, family: string, status: string) {
+  if (bytes.length < 12) throw new Error('Invalid font data')
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const tables = view.getUint16(4)
+  let glyphs = 'unknown'
+  for (let i = 0; i < tables; i++) {
+    const offset = 12 + i * 16
+    if (offset + 16 > bytes.length) break
+    const tag = String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3])
+    const tableOffset = view.getUint32(offset + 8)
+    if (tag === 'maxp' && tableOffset + 6 <= bytes.length) glyphs = String(view.getUint16(tableOffset + 4))
+  }
+  return `${name}\nfamily ${family}\nstatus ${status}\ntables ${tables}\nglyphs ${glyphs}`
 }
 
 function FileMeta() {
@@ -751,7 +891,15 @@ function DxfPdf() {
   return (
     <div className="stack">
       <FilePick accept=".dxf" file={file} onFile={setFile} />
-      <button className="btn" onClick={async () => file && downloadBlob(await textToPdf(await file.text(), file.name), 'dxf.pdf')}>Export PDF</button>
+      <button className="btn" onClick={async () => {
+        if (!file) return
+        const canvas = drawDxf(await file.text())
+        const pdf = await PDFDocument.create()
+        const png = await pdf.embedPng(await (await canvasToBlob(canvas)).arrayBuffer())
+        const page = pdf.addPage([png.width, png.height])
+        page.drawImage(png, { x: 0, y: 0, width: png.width, height: png.height })
+        downloadBlob(await savePdf(pdf), 'dxf.pdf')
+      }}>Export PDF</button>
     </div>
   )
 }
@@ -763,7 +911,8 @@ function KeyTool() {
       <button className="btn" onClick={async () => {
         const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])
         const pub = await crypto.subtle.exportKey('spki', pair.publicKey)
-        setOut(toBase64(new Uint8Array(pub)))
+        const priv = await crypto.subtle.exportKey('pkcs8', pair.privateKey)
+        setOut(`${pemWrap('PUBLIC KEY', pub)}\n\n${pemWrap('PRIVATE KEY', priv)}`)
       }}>Generate</button>
       <Output value={out} />
     </div>
@@ -771,23 +920,588 @@ function KeyTool() {
 }
 
 function DtmfTool() {
-  return <button className="btn" onClick={() => {
-    const ctx = new AudioContext()
-    const osc = ctx.createOscillator()
-    osc.frequency.value = 697
-    osc.connect(ctx.destination)
-    osc.start()
-    osc.stop(ctx.currentTime + 0.3)
-  }}>Play DTMF</button>
+  const keys: [string, number, number][] = [
+    ['1', 697, 1209], ['2', 697, 1336], ['3', 697, 1477],
+    ['4', 770, 1209], ['5', 770, 1336], ['6', 770, 1477],
+    ['7', 852, 1209], ['8', 852, 1336], ['9', 852, 1477],
+    ['*', 941, 1209], ['0', 941, 1336], ['#', 941, 1477],
+  ]
+  const [last, setLast] = useState('')
+  return (
+    <div className="stack">
+      <div className="row">
+        {keys.map(([label, low, high]) => (
+          <button key={label} className="btn" onClick={() => {
+            const ctx = new AudioContext()
+            for (const freq of [low, high]) {
+              const osc = ctx.createOscillator()
+              osc.frequency.value = freq
+              osc.connect(ctx.destination)
+              osc.start()
+              osc.stop(ctx.currentTime + 0.25)
+            }
+            setLast(`${label}: ${low} Hz + ${high} Hz`)
+          }}>{label}</button>
+        ))}
+      </div>
+      <Output value={last} />
+    </div>
+  )
 }
 
 function LabeledPreview({ slug }: { slug: string }) {
   const [value, setValue] = useState('#0f3d3e')
+  const [svg, setSvg] = useState('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#0f3d3e"/></svg>')
+  const css = designCss(slug, value)
   return (
     <div className="stack">
-      <label className="field">Value<input type="text" value={value} onChange={(e) => setValue(e.target.value)} /></label>
-      <div className="swatch" style={{ background: value.startsWith('#') ? value : '#0f3d3e' }} />
-      <Output value={`${slug}: ${value}`} />
+      {slug.includes('svg') ? <textarea value={svg} onChange={(e) => setSvg(e.target.value)} /> : <label className="field">Color<input type="text" value={value} onChange={(e) => setValue(e.target.value)} /></label>}
+      {slug.includes('svg') ? <div className="preview" dangerouslySetInnerHTML={{ __html: svg }} /> : <div className="swatch" style={{ height: 120, background: css.background }} />}
+      <Output value={slug.includes('svg') ? svgInfo(svg) : css.text} />
+      {!slug.includes('svg') && <button className="btn" onClick={async () => {
+        const canvas = document.createElement('canvas')
+        canvas.width = 640
+        canvas.height = 360
+        paintDesign(canvas, slug, value)
+        downloadBlob(await canvasToBlob(canvas), `${slug}.png`)
+      }}>Download PNG</button>}
+    </div>
+  )
+}
+
+function relativeTime(input: string) {
+  const raw = input.trim()
+  const date = !raw ? new Date() : /^\d+$/.test(raw) ? new Date(raw.length > 11 ? Number(raw) : Number(raw) * 1000) : new Date(raw)
+  if (Number.isNaN(date.getTime())) throw new Error('Invalid time value')
+  const delta = Math.round((date.getTime() - Date.now()) / 1000)
+  const abs = Math.abs(delta)
+  const unit = abs < 60 ? `${abs} seconds` : abs < 3600 ? `${Math.round(abs / 60)} minutes` : abs < 86400 ? `${Math.round(abs / 3600)} hours` : `${Math.round(abs / 86400)} days`
+  return delta === 0 ? 'just now' : delta < 0 ? `${unit} ago` : `in ${unit}`
+}
+
+function rangeToCidr(input: string) {
+  const [startRaw, endRaw] = input.split(/\s*-\s*|\s+/)
+  const start = ipv4(startRaw)
+  const end = ipv4(endRaw || startRaw)
+  if (end < start) throw new Error('Range end is before the start')
+  const out: string[] = []
+    let cursor = start
+    while (cursor <= end) {
+      let bits = 32
+      while (bits > 0) {
+        const next = bits - 1
+        const size = 2 ** (32 - next)
+        if (cursor % size !== 0 || cursor + size - 1 > end) break
+        bits = next
+      }
+      out.push(`${intToIp(cursor)}/${bits}`)
+      cursor += 2 ** (32 - bits)
+    }
+  return out.join('\n')
+}
+
+function ipv4(ip: string) {
+  const parts = ip.trim().split('.').map(Number)
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) throw new Error('Invalid IPv4')
+  return ((parts[0] << 24) >>> 0) + (parts[1] << 16) + (parts[2] << 8) + parts[3]
+}
+
+function intToIp(n: number) {
+  return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.')
+}
+
+function designCss(slug: string, color: string) {
+  if (slug === 'mesh-gradient-generator') return { background: `radial-gradient(circle at 20% 20%, ${color}, transparent 40%), radial-gradient(circle at 80% 30%, #e07a3d, transparent 42%), #102426`, text: `background: radial-gradient(circle at 20% 20%, ${color}, transparent 40%), radial-gradient(circle at 80% 30%, #e07a3d, transparent 42%), #102426;` }
+  if (slug === 'pattern-generator' || slug === 'css-pattern-generator') return { background: `repeating-linear-gradient(45deg, ${color} 0 12px, #e07a3d 12px 24px)`, text: `background: repeating-linear-gradient(45deg, ${color} 0 12px, #e07a3d 12px 24px);` }
+  if (slug === 'css-blob-generator') return { background: color, text: `border-radius: 42% 58% 63% 37% / 41% 44% 56% 59%; background: ${color};` }
+  if (slug === 'font-pairing') return { background: '#f4f7f6', text: `Heading: Fraunces\nBody: Outfit\nAccent: ${color}` }
+  if (slug === 'neo-brutalism-generator') return { background: color, text: `border: 3px solid #102426; box-shadow: 6px 6px 0 #102426; background: ${color};` }
+  if (slug === 'css-playground') return { background: color, text: `.card {\n  background: ${color};\n  color: white;\n  padding: 16px;\n}` }
+  if (slug === 'noise-texture-generator' || slug === 'css-noise-generator') return { background: color, text: `background-color: ${color};\nbackground-image: repeating-radial-gradient(circle at 20% 30%, rgba(255,255,255,.18) 0 1px, transparent 1px 3px);` }
+  return { background: `linear-gradient(135deg, ${color}, #e07a3d)`, text: `background: linear-gradient(135deg, ${color}, #e07a3d);` }
+}
+
+function svgInfo(svg: string) {
+  const width = svg.match(/\bwidth="([^"]+)"/)?.[1] ?? 'auto'
+  const height = svg.match(/\bheight="([^"]+)"/)?.[1] ?? 'auto'
+  const tags = [...svg.matchAll(/<([a-zA-Z][\w:-]*)/g)].map((m) => m[1])
+  return `width ${width}\nheight ${height}\nelements ${tags.length}\n${[...new Set(tags)].join(', ')}`
+}
+
+function paintDesign(canvas: HTMLCanvasElement, slug: string, color: string) {
+  const ctx = canvas.getContext('2d')!
+  const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height)
+  gradient.addColorStop(0, color)
+  gradient.addColorStop(1, '#e07a3d')
+  ctx.fillStyle = slug.includes('pattern') ? color : gradient
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  if (slug.includes('pattern') || slug.includes('noise')) {
+    ctx.fillStyle = '#e07a3d'
+    for (let y = 0; y < canvas.height; y += 24) for (let x = (y / 24) % 2 ? 12 : 0; x < canvas.width; x += 24) ctx.fillRect(x, y, 12, 12)
+  }
+}
+
+function drawDxf(text: string) {
+  const canvas = document.createElement('canvas')
+  canvas.width = 800
+  canvas.height = 500
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.strokeStyle = '#102426'
+  const lines = text.split(/\r?\n/)
+  const ents: { type: string; pts: number[] }[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const code = lines[i].trim()
+    const val = lines[i + 1]?.trim()
+    if (code === '0' && (val === 'LINE' || val === 'CIRCLE' || val === 'LWPOLYLINE')) ents.push({ type: val, pts: [] })
+    if (ents.length && ['10', '20', '11', '21', '40'].includes(code)) ents.at(-1)!.pts.push(Number(val))
+  }
+  ents.forEach((ent) => {
+    ctx.beginPath()
+    if (ent.type === 'LINE' && ent.pts.length >= 4) {
+      ctx.moveTo(40 + ent.pts[0] * 8, 460 - ent.pts[1] * 8)
+      ctx.lineTo(40 + ent.pts[2] * 8, 460 - ent.pts[3] * 8)
+    } else if (ent.type === 'CIRCLE' && ent.pts.length >= 3) {
+      ctx.arc(40 + ent.pts[0] * 8, 460 - ent.pts[1] * 8, Math.max(2, ent.pts[2] * 8), 0, Math.PI * 2)
+    } else {
+      ent.pts.forEach((v, i) => {
+        if (i % 2) return
+        const x = 40 + v * 8
+        const y = 460 - (ent.pts[i + 1] ?? 0) * 8
+        if (i === 0) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
+      })
+    }
+    ctx.stroke()
+  })
+  return canvas
+}
+
+function HtmlPdf() {
+  const [html, setHtml] = useState('<h1>Bellykit</h1><p>Local HTML to PDF.</p>')
+  return (
+    <div className="stack">
+      <textarea value={html} onChange={(e) => setHtml(e.target.value)} />
+      <button className="btn" onClick={async () => {
+        const text = html.replace(/<h1[^>]*>/gi, '# ').replace(/<\/h1>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/\s+\n/g, '\n').trim()
+        downloadBlob(await textToPdf(text, 'HTML'), 'page.pdf')
+      }}>Export PDF</button>
+    </div>
+  )
+}
+
+function GifFrames() {
+  const [file, setFile] = useState<File | null>(null)
+  const [out, setOut] = useState('')
+  return (
+    <div className="stack">
+      <FilePick accept="image/gif" file={file} onFile={setFile} />
+      <button className="btn" onClick={async () => {
+        if (!file) return
+        const frames = await extractGifFrames(file)
+        const zip = new JSZip()
+        frames.forEach((frame, i) => zip.file(`frame-${i + 1}.png`, frame))
+        setOut(`Frames: ${frames.length || gifFrameCount(new Uint8Array(await file.arrayBuffer()))}`)
+        downloadBlob(await zip.generateAsync({ type: 'blob' }), 'gif-frames.zip')
+      }}>Extract frames</button>
+      <Output value={out} />
+    </div>
+  )
+}
+
+function ImageInfo({ exif }: { exif: boolean }) {
+  const [file, setFile] = useState<File | null>(null)
+  const [out, setOut] = useState('')
+  return (
+    <div className="stack">
+      <FilePick accept="image/*" file={file} onFile={setFile} />
+      <button className="btn" onClick={async () => {
+        if (!file) return
+        const img = await loadImage(file)
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        setOut(`${file.name}\n${img.naturalWidth} × ${img.naturalHeight}\n${file.type || 'unknown'}\n${file.size} bytes${exif ? `\n${readJpegExif(bytes)}` : ''}`)
+      }}>Inspect</button>
+      <Output value={out} />
+    </div>
+  )
+}
+
+function RemoveMeta() {
+  const [file, setFile] = useState<File | null>(null)
+  return (
+    <div className="stack">
+      <FilePick accept="image/*" file={file} onFile={setFile} />
+      <button className="btn" onClick={async () => file && downloadBlob(await stripImageMetadata(file), 'stripped.png')}>Remove metadata</button>
+    </div>
+  )
+}
+
+function FileCompare() {
+  const [files, setFiles] = useState<File[]>([])
+  const [out, setOut] = useState('')
+  return (
+    <div className="stack">
+      <FilePick multiple files={files} onFiles={setFiles} />
+      <button className="btn" onClick={async () => {
+        if (files.length < 2) { setOut('Choose two files'); return }
+        const a = new Uint8Array(await files[0].arrayBuffer())
+        const b = new Uint8Array(await files[1].arrayBuffer())
+        let diff = -1
+        const n = Math.max(a.length, b.length)
+        for (let i = 0; i < n; i++) if (a[i] !== b[i]) { diff = i; break }
+        setOut(diff < 0 ? `Identical\n${files[0].name}\n${files[1].name}` : `Different at byte ${diff}\n${files[0].name} ${a.length} bytes\n${files[1].name} ${b.length} bytes`)
+      }}>Compare</button>
+      <Output value={out} />
+    </div>
+  )
+}
+
+function FileSizes() {
+  const [files, setFiles] = useState<File[]>([])
+  const total = files.reduce((sum, file) => sum + file.size, 0)
+  const largest = [...files].sort((a, b) => b.size - a.size)[0]
+  return (
+    <div className="stack">
+      <FilePick multiple files={files} onFiles={setFiles} />
+      <Output value={files.length ? `Files: ${files.length}\nTotal bytes: ${total}\nLargest: ${largest.name} (${largest.size})\n${files.map((f) => `${f.name}: ${f.size}`).join('\n')}` : ''} />
+    </div>
+  )
+}
+
+function FileTypes() {
+  const [files, setFiles] = useState<File[]>([])
+  const [out, setOut] = useState('')
+  return (
+    <div className="stack">
+      <FilePick multiple files={files} onFiles={setFiles} />
+      <button className="btn" onClick={async () => {
+        const lines = []
+        for (const file of files) {
+          const detected = await detectFile(file)
+          lines.push(`${file.name}: ${detected.kind} · ${detected.label} · ${detected.mime}`)
+        }
+        setOut(lines.join('\n'))
+      }}>Detect</button>
+      <Output value={out} />
+    </div>
+  )
+}
+
+function FolderInspect() {
+  const [out, setOut] = useState('')
+  return (
+    <div className="stack">
+      <input type="file" multiple ref={(el) => { if (el) el.setAttribute('webkitdirectory', '') }} onChange={(e) => {
+        const files = [...(e.target.files ?? [])]
+        const total = files.reduce((sum, file) => sum + file.size, 0)
+        setOut(`Files: ${files.length}\nTotal bytes: ${total}\n${files.map((f) => `${(f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name} (${f.size})`).join('\n')}`)
+      }} />
+      <Output value={out} />
+    </div>
+  )
+}
+
+function InvoiceDoc({ title }: { title: string }) {
+  const [party, setParty] = useState('Client Co.')
+  return (
+    <div className="stack">
+      <div className="muted">{title}</div>
+      <input value={party} onChange={(e) => setParty(e.target.value)} />
+      <button className="btn" onClick={async () => {
+        const doc = await PDFDocument.create()
+        const page = doc.addPage([595, 842])
+        const font = await doc.embedFont(StandardFonts.HelveticaBold)
+        page.drawText(title, { x: 48, y: 780, size: 22, font })
+        page.drawText(party, { x: 48, y: 750, size: 12, font })
+        downloadBlob(await savePdf(doc), `${title.toLowerCase().replace(/\s+/g, '-')}.pdf`)
+      }}>Export PDF</button>
+    </div>
+  )
+}
+
+function SocialSize({ w, h, name }: { w: number; h: number; name: string }) {
+  const [file, setFile] = useState<File | null>(null)
+  return (
+    <div className="stack">
+      <div className="muted">{w}×{h}</div>
+      <FilePick accept="image/*" file={file} onFile={setFile} />
+      <button className="btn" onClick={async () => file && downloadBlob(await canvasToBlob(await fitImage(file, w, h)), `${name}.png`)}>Resize</button>
+    </div>
+  )
+}
+
+function CaptionImage({ label }: { label: string }) {
+  const [file, setFile] = useState<File | null>(null)
+  const [text, setText] = useState('Bellykit')
+  return (
+    <div className="stack">
+      <FilePick accept="image/*" file={file} onFile={setFile} />
+      <input value={text} onChange={(e) => setText(e.target.value)} />
+      <button className="btn" onClick={async () => {
+        if (!file) return
+        const img = await loadImage(file)
+        const canvas = drawToCanvas(img, img.naturalWidth, img.naturalHeight)
+        const ctx = canvas.getContext('2d')!
+        ctx.fillStyle = 'rgba(16,36,38,0.72)'
+        ctx.fillRect(0, canvas.height - 48, canvas.width, 48)
+        ctx.fillStyle = 'white'
+        ctx.font = '24px sans-serif'
+        ctx.fillText(text, 16, canvas.height - 16)
+        downloadBlob(await canvasToBlob(canvas), `${label}.png`)
+      }}>Add text</button>
+    </div>
+  )
+}
+
+function CodeImage() {
+  const [text, setText] = useState('const belly = "kit"')
+  return (
+    <div className="stack">
+      <textarea value={text} onChange={(e) => setText(e.target.value)} />
+      <button className="btn" onClick={async () => downloadBlob(await canvasToBlob(await renderTextImage(text, 800, 420)), 'code.png')}>Export PNG</button>
+    </div>
+  )
+}
+
+function TextFavicon() {
+  const [text, setText] = useState('BK')
+  return (
+    <div className="stack">
+      <input value={text} onChange={(e) => setText(e.target.value)} />
+      <button className="btn" onClick={async () => downloadBlob(await canvasToBlob(await renderTextImage(text.slice(0, 2), 64, 64, '#e07a3d')), 'favicon.png')}>Export favicon</button>
+    </div>
+  )
+}
+
+function ImageIco() {
+  const [file, setFile] = useState<File | null>(null)
+  return (
+    <div className="stack">
+      <FilePick accept="image/*" file={file} onFile={setFile} />
+      <button className="btn" onClick={async () => {
+        if (!file) return
+        const canvas = await fitImage(file, 32, 32)
+        const png = await canvasToBlob(canvas)
+        downloadBlob(pngToIco(await png.arrayBuffer(), 32, 32), 'image.ico')
+      }}>Export ICO</button>
+    </div>
+  )
+}
+
+function AppIcon() {
+  const [file, setFile] = useState<File | null>(null)
+  return (
+    <div className="stack">
+      <FilePick accept="image/*" file={file} onFile={setFile} />
+      <button className="btn" onClick={async () => {
+        if (!file) return
+        const zip = new JSZip()
+        for (const size of [48, 72, 96, 144, 192, 512]) zip.file(`icon-${size}.png`, await canvasToBlob(await fitImage(file, size, size)))
+        downloadBlob(await zip.generateAsync({ type: 'blob' }), 'app-icons.zip')
+      }}>Export icons</button>
+    </div>
+  )
+}
+
+function ImageRedact() {
+  const [file, setFile] = useState<File | null>(null)
+  return (
+    <div className="stack">
+      <FilePick accept="image/*" file={file} onFile={setFile} />
+      <button className="btn" onClick={async () => {
+        if (!file) return
+        const img = await loadImage(file)
+        const canvas = drawToCanvas(img, img.naturalWidth, img.naturalHeight)
+        const ctx = canvas.getContext('2d')!
+        ctx.fillStyle = '#000'
+        ctx.fillRect(canvas.width * 0.1, canvas.height * 0.1, canvas.width * 0.35, canvas.height * 0.2)
+        downloadBlob(await canvasToBlob(canvas), 'redacted.png')
+      }}>Redact</button>
+    </div>
+  )
+}
+
+function ImagePalette() {
+  const [file, setFile] = useState<File | null>(null)
+  const [out, setOut] = useState('')
+  return (
+    <div className="stack">
+      <FilePick accept="image/*" file={file} onFile={setFile} />
+      <button className="btn" onClick={async () => {
+        if (!file) return
+        const img = await loadImage(file)
+        const canvas = drawToCanvas(img, img.naturalWidth, img.naturalHeight)
+        const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data
+        setOut(extractPalette(data).join('\n'))
+      }}>Extract palette</button>
+      <Output value={out} />
+    </div>
+  )
+}
+
+function ImageOptimize() {
+  const [file, setFile] = useState<File | null>(null)
+  const [out, setOut] = useState('')
+  return (
+    <div className="stack">
+      <FilePick accept="image/*" file={file} onFile={setFile} />
+      <button className="btn" onClick={async () => {
+        if (!file) return
+        const img = await loadImage(file)
+        const blob = await canvasToBlob(drawToCanvas(img, img.naturalWidth, img.naturalHeight), 'image/jpeg', 0.72)
+        setOut(`${file.size} → ${blob.size} bytes`)
+        downloadBlob(blob, 'optimized.jpg')
+      }}>Optimize</button>
+      <div className="muted">{out}</div>
+    </div>
+  )
+}
+
+function ImageViewer() {
+  const [file, setFile] = useState<File | null>(null)
+  const [url, setUrl] = useState('')
+  return (
+    <div className="stack">
+      <FilePick accept="image/*" file={file} onFile={(next) => { setFile(next); setUrl(next ? URL.createObjectURL(next) : '') }} />
+      {url && <img className="preview" src={url} alt="Viewer" />}
+    </div>
+  )
+}
+
+function ImageTransform() {
+  const [file, setFile] = useState<File | null>(null)
+  return (
+    <div className="stack">
+      <FilePick accept="image/*" file={file} onFile={setFile} />
+      <button className="btn" onClick={async () => {
+        if (!file) return
+        const img = await loadImage(file)
+        const canvas = document.createElement('canvas')
+        canvas.width = img.naturalHeight
+        canvas.height = img.naturalWidth
+        const ctx = canvas.getContext('2d')!
+        ctx.translate(canvas.width, 0)
+        ctx.rotate(Math.PI / 2)
+        ctx.drawImage(img, 0, 0)
+        downloadBlob(await canvasToBlob(canvas), 'transformed.png')
+      }}>Rotate 90°</button>
+    </div>
+  )
+}
+
+function SignatureExtract() {
+  const [file, setFile] = useState<File | null>(null)
+  return (
+    <div className="stack">
+      <FilePick accept="image/*" file={file} onFile={setFile} />
+      <button className="btn" onClick={async () => {
+        if (!file) return
+        const img = await loadImage(file)
+        const canvas = processPixelsSafe(img)
+        downloadBlob(await canvasToBlob(canvas), 'signature.png')
+      }}>Extract signature</button>
+    </div>
+  )
+}
+
+function processPixelsSafe(img: HTMLImageElement) {
+  const canvas = drawToCanvas(img, img.naturalWidth, img.naturalHeight)
+  const ctx = canvas.getContext('2d')!
+  const image = ctx.getImageData(0, 0, canvas.width, canvas.height)
+  for (let i = 0; i < image.data.length; i += 4) {
+    const dark = image.data[i] + image.data[i + 1] + image.data[i + 2] < 420
+    image.data[i + 3] = dark ? 255 : 0
+    if (dark) image.data[i] = image.data[i + 1] = image.data[i + 2] = 16
+  }
+  ctx.putImageData(image, 0, 0)
+  return canvas
+}
+
+function TextDiff() {
+  const [left, setLeft] = useState('alpha\nbeta')
+  const [right, setRight] = useState('alpha\ngamma')
+  return (
+    <div className="stack">
+      <textarea value={left} onChange={(e) => setLeft(e.target.value)} />
+      <textarea value={right} onChange={(e) => setRight(e.target.value)} />
+      <Output value={lineDiff(left, right)} />
+    </div>
+  )
+}
+
+function LiveMarkdown({ text, onHtml }: { text: string; onHtml: (html: string) => void }) {
+  useEffect(() => {
+    let live = true
+    import('marked').then(({ marked }) => marked.parse(text)).then((html) => { if (live) onHtml(html) })
+    return () => { live = false }
+  }, [text, onHtml])
+  return null
+}
+
+function MarkdownEditor() {
+  const [text, setText] = useState('# Bellykit\n\n**Local** markdown.')
+  const [html, setHtml] = useState('')
+  return (
+    <div className="stack">
+      <textarea value={text} onChange={(e) => setText(e.target.value)} />
+      <button className="btn" onClick={async () => {
+        const { marked } = await import('marked')
+        setHtml(await marked.parse(text))
+      }}>Preview</button>
+      <LiveMarkdown text={text} onHtml={setHtml} />
+      <div className="out" dangerouslySetInnerHTML={{ __html: html }} />
+    </div>
+  )
+}
+
+function Scientific() {
+  const [expr, setExpr] = useState('sqrt(9)+sin(0)')
+  const [out, setOut] = useState('')
+  return (
+    <div className="stack">
+      <input value={expr} onChange={(e) => setExpr(e.target.value)} />
+      <button className="btn" onClick={() => {
+        try { setOut(String(evalSci(expr))) } catch (err) { setOut(err instanceof Error ? err.message : 'Invalid expression') }
+      }}>Calculate</button>
+      <Output value={out} />
+    </div>
+  )
+}
+
+function evalSci(expr: string) {
+  const safe = expr.replace(/\s+/g, '')
+  if (!/^[-+*/^().,0-9a-z]+$/i.test(safe)) throw new Error('Unsupported expression')
+  const rewritten = safe
+    .replace(/sqrt\(/g, 'Math.sqrt(')
+    .replace(/sin\(/g, 'Math.sin(')
+    .replace(/cos\(/g, 'Math.cos(')
+    .replace(/tan\(/g, 'Math.tan(')
+    .replace(/log\(/g, 'Math.log(')
+    .replace(/\^/g, '**')
+  return Function(`"use strict"; return (${rewritten})`)() as number
+}
+
+function WebcamRecord() {
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const recorder = useRef<MediaRecorder | null>(null)
+  const chunks = useRef<Blob[]>([])
+  const [url, setUrl] = useState('')
+  return (
+    <div className="stack">
+      <video ref={videoRef} className="preview" autoPlay muted />
+      <button className="btn" onClick={async () => {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true })
+        if (videoRef.current) videoRef.current.srcObject = stream
+        chunks.current = []
+        const rec = new MediaRecorder(stream)
+        rec.ondataavailable = (e) => chunks.current.push(e.data)
+        rec.onstop = () => setUrl(URL.createObjectURL(new Blob(chunks.current, { type: 'video/webm' })))
+        recorder.current = rec
+        rec.start()
+      }}>Start</button>
+      <button className="ghost" onClick={() => recorder.current?.stop()}>Stop</button>
+      {url && <a className="btn" href={url} download="webcam.webm">Download</a>}
     </div>
   )
 }

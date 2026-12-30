@@ -106,7 +106,7 @@ describe('name and mode branches', () => {
 
     const social = renderTool('social-image-resizer')
     await user.upload(social.container.querySelector('input[type=file]') as HTMLInputElement, png())
-    await user.click(within(social.container).getByRole('button', { name: 'Export' }))
+    await user.click(within(social.container).getByRole('button', { name: 'Resize' }))
     await waitFor(() => expect(click).toHaveBeenCalled())
     social.unmount()
 
