@@ -85,8 +85,8 @@ export function jsonToTypescript(input: string, name = 'Root') {
     }
     return typeName(v)
   }
-  emit(name, value)
-  return lines.reverse().join('\n\n')
+  const root = emit(name, value)
+  return lines.length ? lines.reverse().join('\n\n') : `export type ${name} = ${root}`
 }
 
 function typeName(v: unknown) {
@@ -677,8 +677,9 @@ export function jsonPath(input: string, path: string) {
   for (const part of parts) {
     if (cur == null || typeof cur !== 'object') throw new Error(`Missing ${part}`)
     cur = (cur as Record<string, unknown>)[part]
+    if (cur === undefined) throw new Error(`Missing ${part}`)
   }
-  return JSON.stringify(cur, null, 2)
+  return JSON.stringify(cur, null, 2) ?? 'undefined'
 }
 
 export function unicodeInspect(text: string) {

@@ -36,6 +36,9 @@ afterEach(() => {
   sessionStorage.clear()
 })
 
+const objectUrls = new Map<string, Blob>()
+let objectUrlId = 0
+
 class FakeImage {
   onload: (() => void) | null = null
   onerror: (() => void) | null = null
@@ -44,8 +47,26 @@ class FakeImage {
   naturalHeight = 12
   width = 16
   height = 12
-  set src(_value: string) {
-    queueMicrotask(() => this.onload?.())
+  source: Canvas | null = null
+  set src(value: string) {
+    const blob = objectUrls.get(value)
+    if (!blob) {
+      queueMicrotask(() => this.onload?.())
+      return
+    }
+    void blob.arrayBuffer().then(async (buf) => {
+      const { loadImage: loadCanvasImage, createCanvas } = await import('canvas')
+      const bytes = Buffer.from(buf)
+      const img = bytes.subarray(0, 4).toString() === '<svg' || blob.type.includes('svg')
+        ? createCanvas(16, 16)
+        : await loadCanvasImage(bytes)
+      this.naturalWidth = img.width
+      this.naturalHeight = img.height
+      this.width = img.width
+      this.height = img.height
+      this.source = img as unknown as Canvas
+      this.onload?.()
+    }).catch(() => this.onerror?.())
   }
 }
 
@@ -110,6 +131,8 @@ HTMLCanvasElement.prototype.getContext = function getContext() {
   const context = backing(this).getContext('2d')
   const draw = context.drawImage.bind(context)
   context.drawImage = ((...args: unknown[]) => {
+    const image = args[0] as { source?: Canvas | null }
+    if (image?.source) args[0] = image.source
     try {
       return (draw as (...inner: unknown[]) => unknown)(...args)
     } catch {
@@ -127,12 +150,13 @@ HTMLCanvasElement.prototype.toDataURL = function toDataURL(type) {
   return backing(this).toDataURL(type === 'image/jpeg' ? 'image/jpeg' : 'image/png')
 }
 
-if (!URL.createObjectURL) {
-  URL.createObjectURL = () => 'blob:bellykit'
-  URL.revokeObjectURL = () => {}
-} else {
-  URL.createObjectURL = () => 'blob:bellykit'
-  URL.revokeObjectURL = () => {}
+URL.createObjectURL = (blob: Blob) => {
+  const url = `blob:bellykit-${++objectUrlId}`
+  objectUrls.set(url, blob)
+  return url
+}
+URL.revokeObjectURL = (url: string) => {
+  objectUrls.delete(url)
 }
 
 Object.defineProperty(navigator, 'clipboard', {
@@ -146,7 +170,9 @@ class FakeAudioBuffer {
   length = 800
   duration = 0.1
   getChannelData() {
-    return new Float32Array(this.length).fill(0.2)
+    const data = new Float32Array(this.length)
+    for (let i = 0; i < data.length; i++) data[i] = i < data.length / 2 ? 0 : 0.2
+    return data
   }
 }
 
@@ -216,3 +242,27 @@ Object.defineProperty(navigator, 'mediaDevices', {
 
 HTMLMediaElement.prototype.play = async () => {}
 HTMLMediaElement.prototype.pause = () => {}
+Object.defineProperty(HTMLMediaElement.prototype, 'duration', { configurable: true, get() { return 2 } })
+Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { configurable: true, get() { return 16 } })
+Object.defineProperty(HTMLVideoElement.prototype, 'videoHeight', { configurable: true, get() { return 12 } })
+Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
+  configurable: true,
+  get() { return this._time ?? 0 },
+  set(value: number) {
+    this._time = value
+    queueMicrotask(() => this.onseeked?.(new Event('seeked')))
+  },
+})
+
+class FakeFontFace {
+  family: string
+  status = 'loaded'
+  constructor(family: string, _source: BufferSource) {
+    this.family = family
+  }
+  async load() { return this }
+}
+Object.defineProperty(globalThis, 'FontFace', { writable: true, value: FakeFontFace })
+if (!document.fonts) {
+  Object.defineProperty(document, 'fonts', { value: { add() {} } })
+}

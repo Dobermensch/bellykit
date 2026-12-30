@@ -50,8 +50,8 @@ function Palette() {
     <div className="stack">
       <input type="color" value={hex} onChange={(e) => setHex(e.target.value)} />
       <div className="row">
-        {[p.base, p.complementary, ...p.analogous, ...p.triadic].map((c) => (
-          <div key={c} className="swatch" style={{ background: c, width: 64 }} title={c} />
+        {[p.base, p.complementary, ...p.analogous, ...p.triadic].map((c, i) => (
+          <div key={`${c}-${i}`} className="swatch" style={{ background: c, width: 64 }} title={c} />
         ))}
       </div>
       <Output value={JSON.stringify(p, null, 2)} />

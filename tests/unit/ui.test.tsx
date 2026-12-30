@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
 import { DropZone } from '../../src/components/DropZone'
 import { Layout } from '../../src/components/Layout'
@@ -111,6 +111,30 @@ describe('pages and layout', () => {
     expect(await screen.findByRole('heading', { name: 'JWT Decoder' })).toBeInTheDocument()
   })
 
+  it('closes search from the backdrop and opens a result link', async () => {
+    const user = userEvent.setup()
+    writeFavorites(['not-a-real-tool'])
+    render(
+      <MemoryRouter>
+        <Routes>
+          <Route element={<Layout />}>
+            <Route path="/" element={<HomePage />} />
+            <Route path="/tools/:slug" element={<ToolPage />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('link', { name: 'not-a-real-tool' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Search tools/ }))
+    await user.click(screen.getByPlaceholderText('Search Bellykit tools'))
+    fireEvent.keyDown(screen.getByPlaceholderText('Search Bellykit tools'), { key: 'Escape' })
+    expect(screen.queryByPlaceholderText('Search Bellykit tools')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Search tools/ }))
+    await user.type(screen.getByPlaceholderText('Search Bellykit tools'), 'jwt decoder')
+    await user.click(screen.getAllByRole('link', { name: /JWT Decoder/ }).at(-1)!)
+    expect(await screen.findByRole('heading', { name: 'JWT Decoder' })).toBeInTheDocument()
+  })
+
   it('detects a dropped json file and a pasted file', async () => {
     const user = userEvent.setup()
     render(
@@ -131,6 +155,20 @@ describe('pages and layout', () => {
     Object.defineProperty(paste, 'clipboardData', { value: { items: [{ kind: 'file', getAsFile: () => new File(['{}'], 'paste.json', { type: 'application/json' }) }] } })
     window.dispatchEvent(paste)
     expect(await screen.findByText('paste.json')).toBeInTheDocument()
+  })
+
+  it('shows a drop-zone error when a file cannot be read', async () => {
+    const detect = await import('../../src/lib/detect')
+    const spy = vi.spyOn(detect, 'detectFile').mockRejectedValue(new Error('disk failed'))
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <DropZone />
+      </MemoryRouter>,
+    )
+    await user.upload(document.querySelector('input[type=file]') as HTMLInputElement, new File(['x'], 'bad.bin'))
+    expect(await screen.findByText('disk failed')).toBeInTheDocument()
+    spy.mockRestore()
   })
 })
 

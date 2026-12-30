@@ -266,7 +266,7 @@ describe('logic coverage', () => {
     expect(jsonDiff('{"a":1}', '{"a":2,"b":3}')).toContain('~ a')
     expect(jsonDiff('{"a":1}', '{"a":1}')).toBe('No differences')
     expect(jsonToTypescript('[{"name":"Ada","n":1}]')).toContain('interface')
-    expect(jsonToTypescript('[]')).toBe('')
+    expect(jsonToTypescript('[]')).toBe('export type Root = unknown[]')
     expect(toTitleCase('hello belly')).toBe('Hello Belly')
     expect(toSentenceCase('hello. world')).toBe('Hello. World')
     expect(snakeCase('Hello Belly')).toBe('hello_belly')

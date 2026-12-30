@@ -350,7 +350,7 @@ function VideoFx({ mode }: { mode: string }) {
         if (mode === 'rotate') { canvas.width = video.videoHeight; canvas.height = video.videoWidth; ctx.translate(canvas.width, 0); ctx.rotate(Math.PI / 2) }
         if (mode === 'crop') ctx.drawImage(video, 0, 0, video.videoWidth / 2, video.videoHeight / 2, 0, 0, canvas.width, canvas.height)
         else ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
-        if (mode === 'thumbs') {
+        if (mode === 'thumbs' || mode === 'thumbnails') {
           const zip = new JSZip()
           for (let i = 0; i < 4; i++) {
             video.currentTime = (video.duration || 1) * (i / 4)
@@ -615,10 +615,10 @@ function makeMore(slug: string): () => ReactElement {
     const mode = slug.includes('rotate') ? 'rotate' : slug.includes('crop') ? 'crop' : slug.includes('compress') ? 'compress' : slug.includes('compare') ? 'compare' : slug.includes('vertical') ? 'stitch-v' : slug.includes('horizontal') || slug.includes('split') ? 'stitch-h' : 'sheet'
     return () => <MultiImage mode={mode} />
   }
+  if (slug === 'gif-frames') return () => <ConvertImage to="png" />
   if (slug.includes('mockup') || slug.includes('frame') || slug === 'screenshot-studio') return () => <FrameMock kind={slug} />
-  if (slug.includes('image') || slug.includes('photo') || slug.includes('filter') || slug.includes('background') || slug === 'add-caption' || slug === 'add-text-to-image' || /gamma|hue-shift|film-grain|colorize|edge-detection|emboss|sharpen|halftone|threshold|vignette|solarize|posterize|green-screen|duotone/.test(slug)) {
-    const mode = slug.includes('border') ? 'border' : slug.includes('threshold') ? 'threshold' : slug.includes('poster') ? 'posterize' : slug.includes('gamma') ? 'gamma' : slug.includes('hue') ? 'hue' : slug.includes('solar') ? 'solarize' : slug.includes('vignette') ? 'vignette' : slug.includes('grain') ? 'grain' : slug.includes('green') || slug.includes('background') ? 'green' : slug.includes('edge') ? 'edge' : slug.includes('emboss') ? 'emboss' : slug.includes('sketch') ? 'sketch' : slug.includes('sharp') ? 'sharpen' : slug.includes('pixel') ? 'pixel' : slug.includes('half') ? 'halftone' : slug.includes('blind') ? 'blind' : slug.includes('duo') ? 'duotone' : 'viewer'
-    return () => <ImageFx mode={mode} />
+  if (slug === 'background-generator' || slug === 'mesh-gradient-generator' || slug === 'pattern-generator' || slug === 'css-pattern-generator' || slug === 'noise-texture-generator' || slug === 'css-blob-generator' || slug === 'css-noise-generator' || slug === 'css-playground' || slug === 'font-pairing' || slug === 'svg-inspector' || slug === 'svg-tools' || slug === 'neo-brutalism-generator') {
+    return () => <LabeledPreview slug={slug} />
   }
   if (slug.startsWith('csv-') || slug === 'mock-csv') {
     return () => <CsvOp run={(rows) => {
@@ -634,6 +634,10 @@ function makeMore(slug: string): () => ReactElement {
       if (slug === 'csv-merge-columns') return toCsv(rows.map((r) => [r.join(' ')]))
       return objectsToCsv(csvToObjects(toCsv(rows)))
     }} />
+  }
+  if (slug === 'pixel-art-maker' || slug === 'photo-to-sketch' || slug === 'color-blindness-simulator' || slug.includes('image') || slug.includes('photo') || slug.includes('filter') || slug.includes('background') || slug === 'add-caption' || slug === 'add-text-to-image' || /gamma|hue-shift|film-grain|colorize|edge-detection|emboss|sharpen|halftone|threshold|vignette|solarize|posterize|green-screen|duotone/.test(slug)) {
+    const mode = slug.includes('border') ? 'border' : slug.includes('threshold') ? 'threshold' : slug.includes('poster') ? 'posterize' : slug.includes('gamma') ? 'gamma' : slug.includes('hue') ? 'hue' : slug.includes('solar') ? 'solarize' : slug.includes('vignette') ? 'vignette' : slug.includes('grain') ? 'grain' : slug.includes('green') || slug.includes('background') ? 'green' : slug.includes('edge') ? 'edge' : slug.includes('emboss') ? 'emboss' : slug.includes('sketch') ? 'sketch' : slug.includes('sharp') ? 'sharpen' : slug.includes('pixel') ? 'pixel' : slug.includes('half') || slug.includes('pixel-art') ? 'halftone' : slug.includes('blind') ? 'blind' : slug.includes('duo') ? 'duotone' : 'viewer'
+    return () => <ImageFx mode={mode} />
   }
   if (slug === 'random-string' || slug === 'random-base64' || slug === 'random-color' || slug === 'random-name' || slug === 'random-picker') {
     return () => <TransformTool live={false} run={(s) => {
@@ -655,12 +659,14 @@ function makeMore(slug: string): () => ReactElement {
   if (slug === 'dxf-to-pdf') return DxfPdf
   if (slug === 'ssh-key-generator' || slug === 'key-pair-generator') return KeyTool
   if (slug === 'jwt-inspect') return EXISTING['jwt-decoder']
-  if (slug === 'unix-timestamp' || slug === 'iso-8601-formatter' || slug === 'relative-time') return () => <TransformTool run={(s) => new Date(s || Date.now()).toISOString()} />
+  if (slug === 'unix-timestamp' || slug === 'iso-8601-formatter' || slug === 'relative-time') return () => <TransformTool run={(s) => {
+    const raw = s.trim()
+    const date = !raw ? new Date() : /^\d+$/.test(raw) ? new Date(raw.length > 11 ? Number(raw) : Number(raw) * 1000) : new Date(raw)
+    if (Number.isNaN(date.getTime())) throw new Error('Invalid time value')
+    return date.toISOString()
+  }} />
   if (slug === 'timer') return TimerTool
   if (slug === 'code-to-image' || slug === 'text-favicon' || slug === 'image-to-ico' || slug === 'app-icon-generator') return () => <ImageFx mode="border" />
-  if (slug === 'background-generator' || slug === 'mesh-gradient-generator' || slug === 'pattern-generator' || slug === 'css-pattern-generator' || slug === 'noise-texture-generator' || slug === 'css-blob-generator' || slug === 'css-noise-generator' || slug === 'css-playground' || slug === 'font-pairing' || slug === 'svg-inspector' || slug === 'svg-tools' || slug === 'neo-brutalism-generator') {
-    return () => <LabeledPreview slug={slug} />
-  }
   if (slug === 'social-image-maker' || slug === 'social-image-resizer' || slug === 'instagram-story-image' || slug === 'x-post-image' || slug === 'linkedin-post-image' || slug === 'youtube-banner-image') {
     return () => <ImageFx mode="border" />
   }
@@ -680,7 +686,6 @@ function makeMore(slug: string): () => ReactElement {
   if (slug === 'sql-insert-generator') return () => <TransformTool run={(s) => `INSERT INTO items (value) VALUES ('${s.replace(/'/g, "''")}');`} />
   if (slug === 'mock-json') return () => <Output value={JSON.stringify([{ id: 1, name: 'Ada' }], null, 2)} />
   if (slug === 'dtmf-generator') return DtmfTool
-  if (slug === 'gif-frames') return () => <ConvertImage to="png" />
   if (slug === 'audio-joiner') return () => <AudioFx mode="volume" />
   if (slug === 'video-to-gif') return () => <VideoFx mode="frames" />
   return () => <TransformTool run={(s) => s} />

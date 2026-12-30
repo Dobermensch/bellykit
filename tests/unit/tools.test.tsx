@@ -119,7 +119,7 @@ describe('catalog tools', () => {
     await waitFor(() => expect(click).toHaveBeenCalled())
     renderTool('image-dimensions')
     await user.upload(document.querySelectorAll('input[type=file]')[1] as HTMLInputElement, pngFile())
-    expect(await screen.findByText(/16/)).toBeInTheDocument()
+    expect(await screen.findByText(/1 × 1/)).toBeInTheDocument()
     click.mockRestore()
   })
 
@@ -215,14 +215,26 @@ describe('catalog tools', () => {
 
   it('renders every catalog tool and checks a visible result or control', async () => {
     const user = userEvent.setup()
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"ok":true}', { status: 200, statusText: 'OK' }))
     for (const tool of TOOLS) {
       const view = renderTool(tool.slug)
       const root = view.container
       expect(root.querySelector('button, textarea, input, canvas, pre, video, select, svg')).toBeTruthy()
-      const area = root.querySelector('textarea')
-      if (area) {
-        fireEvent.change(area, { target: { value: 'Bellykit tools' } })
-        expect((area as HTMLTextAreaElement).value).toBe('Bellykit tools')
+      const areas = [...root.querySelectorAll('textarea')]
+      if (areas.length) {
+        const sample = tool.slug.includes('json') ? '{"name":"Bellykit"}' : tool.slug.includes('csv') || tool.slug.includes('tsv') ? 'name\nBellykit' : '# Bellykit\nBellykit tools belly tools belly tools 42 555-0100 https://bellykit.local ada@example.com #tools [docs](https://bellykit.local/docs)'
+        areas.forEach((area, index) => fireEvent.change(area, { target: { value: index === 1 && tool.slug === 'find-replace' ? 'Bellykit => Tools' : sample } }))
+        expect((areas[0] as HTMLTextAreaElement).value).toBe(sample)
+        for (const password of root.querySelectorAll('input[type=password]')) fireEvent.change(password, { target: { value: 'bellykit-pass' } })
+        const action = [...root.querySelectorAll('button')].find((button) => /^(Run|Format|Convert|Generate|Hash|Transform|Compare|Sign|Encrypt|Decrypt|Decode|Send)$/i.test(button.textContent || ''))
+        if (action) fireEvent.click(action)
+        const out = root.querySelector('.out')
+        if (out) {
+          await waitFor(() => {
+            const err = root.querySelector('.error')
+            expect(`${out.textContent || ''}${err?.textContent || ''}`.trim().length, tool.slug).toBeGreaterThan(0)
+          })
+        }
       }
       const fileInput = root.querySelector('input[type=file]') as HTMLInputElement | null
       if (fileInput && !fileInput.accept) {
@@ -231,6 +243,7 @@ describe('catalog tools', () => {
       }
       view.unmount()
     }
+    fetchMock.mockRestore()
   }, 120_000)
 
   it('transforms sample input on the remaining text tools', async () => {
