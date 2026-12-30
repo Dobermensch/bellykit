@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { PDFDocument } from 'pdf-lib'
 import { changePitch, processAudio } from '../../src/lib/audioFx'
 import { encodeGif } from '../../src/lib/gif'
+import { encryptPdf } from '../../src/lib/pdfCrypt'
 import { redactPdf, unlockPdf } from '../../src/lib/pdfTools'
 import { prepareVideo, recordProcessedVideo } from '../../src/lib/videoTools'
 import { inspectPdf } from '../../src/lib/pdfTools'
@@ -101,12 +102,12 @@ describe('regression outputs', () => {
     const unlockedRaw = new TextDecoder('latin1').decode(new Uint8Array(await unlocked.blob.arrayBuffer()))
     expect(unlockedRaw.includes('/XObject')).toBe(false)
 
-    const marked = new Uint8Array((await file.arrayBuffer()).byteLength + 8)
-    marked.set(new Uint8Array(await file.arrayBuffer()))
-    marked.set(new TextEncoder().encode('/Encrypt'), marked.length - 8)
-    const rebuilt = await unlockPdf(new Blob([marked], { type: 'application/pdf' }), '')
-    expect(rebuilt.note).toMatch(/encrypted/)
+    const encrypted = await encryptPdf(new Uint8Array(await file.arrayBuffer()), 'user')
+    const rebuilt = await unlockPdf(new Blob([encrypted], { type: 'application/pdf' }), 'user')
+    expect(rebuilt.note).toMatch(/decrypted/)
     expect(rebuilt.blob.type).toBe('application/pdf')
+    const unlockedDoc = await PDFDocument.load(await rebuilt.blob.arrayBuffer())
+    expect(unlockedDoc.getPage(0).getWidth()).toBe(300)
 
     const two = await PDFDocument.create()
     const twoFont = await two.embedFont('Helvetica')

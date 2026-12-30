@@ -6,6 +6,7 @@ import { decodeAudio, encodeWav } from '../lib/audio'
 import { concatAudio, processAudio, spectrogramCanvas } from '../lib/audioFx'
 import { extractGifFrames, gifFrameCount } from '../lib/gifFrames'
 import { applyNamedEffect, extractPalette, fitImage, pngToIco, readJpegExif, renderTextImage, stripImageMetadata } from '../lib/imageTools'
+import { decryptPdf, encryptPdf, permissionFlags } from '../lib/pdfCrypt'
 import { bookletPdf, cropPdf, flattenPdf, inspectPdf, interleavePdfs, nUpPdf, pdfTextToXlsx, redactPdf, stampPdfMode, unlockPdf } from '../lib/pdfTools'
 import { captureVideoFrames, recordProcessedVideo, videoToGif } from '../lib/videoTools'
 import { canvasToBlob as canvasBlob } from '../lib/image'
@@ -507,6 +508,43 @@ function PptxPdf() {
   )
 }
 
+function PdfSecurity({ mode }: { mode: string }) {
+  const [file, setFile] = useState<File | null>(null)
+  const [password, setPassword] = useState('')
+  const [nextPassword, setNextPassword] = useState('')
+  const [print, setPrint] = useState(true)
+  const [modify, setModify] = useState(true)
+  const [copy, setCopy] = useState(false)
+  const [error, setError] = useState('')
+  return (
+    <div className="stack">
+      <FilePick accept="application/pdf" file={file} onFile={setFile} />
+      {mode === 'pdf-change-password' && <input type="password" placeholder="Current password" value={password} onChange={(e) => setPassword(e.target.value)} />}
+      <input type="password" placeholder={mode === 'pdf-change-password' ? 'New password' : 'Password'} value={mode === 'pdf-change-password' ? nextPassword : password} onChange={(e) => mode === 'pdf-change-password' ? setNextPassword(e.target.value) : setPassword(e.target.value)} />
+      {mode === 'pdf-restrict' && <>
+        <label><input type="checkbox" checked={print} onChange={(e) => setPrint(e.target.checked)} /> Allow printing</label>
+        <label><input type="checkbox" checked={modify} onChange={(e) => setModify(e.target.checked)} /> Allow modifying</label>
+        <label><input type="checkbox" checked={copy} onChange={(e) => setCopy(e.target.checked)} /> Allow copying</label>
+      </>}
+      <button className="btn" onClick={async () => {
+        if (!file) return
+        try {
+          setError('')
+          const bytes = new Uint8Array(await file.arrayBuffer())
+          const source = mode === 'pdf-change-password' ? await decryptPdf(bytes, password) : bytes
+          const secret = mode === 'pdf-change-password' ? nextPassword : password
+          if (!secret) throw new Error('Enter a password')
+          const flags = mode === 'pdf-restrict' ? permissionFlags({ print, modify, copy }) : -4
+          downloadBlob(new Blob([await encryptPdf(source, secret, flags)], { type: 'application/pdf' }), `${mode}.pdf`)
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Could not update that PDF')
+        }
+      }}>Apply</button>
+      {error && <div className="error">{error}</div>}
+    </div>
+  )
+}
+
 function UnlockPdf() {
   const [file, setFile] = useState<File | null>(null)
   const [password, setPassword] = useState('')
@@ -710,6 +748,7 @@ function makeMore(slug: string): () => ReactElement {
   if (slug === 'docx-to-pdf') return DocxPdf
   if (slug === 'pptx-to-pdf') return PptxPdf
   if (slug === 'pdf-unlock') return UnlockPdf
+  if (slug === 'pdf-protect' || slug === 'pdf-change-password' || slug === 'pdf-restrict') return () => <PdfSecurity mode={slug} />
   if (slug === 'html-to-pdf') return HtmlPdf
   if (slug.startsWith('pdf-')) {
     const modes: Record<string, string> = {
