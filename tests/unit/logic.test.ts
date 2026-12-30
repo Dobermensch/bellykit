@@ -29,7 +29,7 @@ describe('catalog', () => {
     for (const cat of CATEGORIES) {
       expect(toolsInCategory(cat.id).length).toBeGreaterThan(5)
     }
-    expect(TOOLS.length).toBeGreaterThan(200)
+    expect(TOOLS.length).toBeGreaterThan(540)
   })
 
   it('search finds JWT and image tools', () => {
@@ -92,6 +92,8 @@ describe('math and color', () => {
     const password = generatePassword(12, { upper: false, lower: true, digits: true, symbols: false }, (n) => Uint8Array.from({ length: n }, (_, i) => i + 3))
     expect(password).toHaveLength(12)
     expect(password).toMatch(/^[a-z0-9]+$/)
+    expect(() => generatePassword(0, { upper: true, lower: true, digits: true, symbols: true }, (n) => new Uint8Array(n))).toThrow(/Length/)
+    expect(() => generatePassword(12, { upper: false, lower: false, digits: false, symbols: false }, (n) => new Uint8Array(n))).toThrow(/character set/)
     const phrase = uniquePassphrase(['amber', 'cedar', 'harbor', 'lotus', 'pebble'], 5, (max) => 0 % max)
     expect(new Set(phrase.split('-')).size).toBe(5)
   })

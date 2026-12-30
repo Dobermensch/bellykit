@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
 import JSZip from 'jszip'
 import { PDFDocument } from 'pdf-lib'
 import { downloadBlob } from '../lib/download'
@@ -17,21 +17,22 @@ import {
   stripPdfMetadata,
   textToPdf,
 } from '../lib/pdf'
-import { FilePick, useStagedFile } from './kit'
+import { FilePick, useStagedFile, useStagedFiles } from './kit'
 
 function PdfFile({ onFile, file }: { onFile: (f: File | null) => void; file: File | null }) {
   return <FilePick accept="application/pdf" file={file} onFile={onFile} />
 }
 
 function MergeTool() {
-  const [staged] = useStagedFile((f) => f.type === 'application/pdf' || f.name.endsWith('.pdf'))
-  const [files, setFiles] = useState<File[]>([])
-  useEffect(() => {
-    if (staged) setFiles((current) => (current.length ? current : [staged]))
-  }, [staged])
+  const [files, setFiles] = useStagedFiles((f) => f.type === 'application/pdf' || f.name.endsWith('.pdf'))
   return (
     <div className="stack">
-      <FilePick accept="application/pdf" multiple files={files} onFiles={setFiles} />
+      <FilePick
+        accept="application/pdf"
+        multiple
+        files={files}
+        onFiles={(picked) => setFiles((current) => [...current, ...picked])}
+      />
       <button className="btn" onClick={async () => downloadBlob(await mergePdfs(files), 'merged.pdf')}>Merge</button>
     </div>
   )
@@ -105,10 +106,15 @@ function PagesTool({ mode }: { mode: 'extract' | 'delete' | 'reorder' | 'reverse
 }
 
 function ImagesToPdf() {
-  const [files, setFiles] = useState<File[]>([])
+  const [files, setFiles] = useStagedFiles((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(f.name))
   return (
     <div className="stack">
-      <FilePick accept="image/png,image/jpeg" multiple files={files} onFiles={setFiles} />
+      <FilePick
+        accept="image/png,image/jpeg,image/webp"
+        multiple
+        files={files}
+        onFiles={(picked) => setFiles((current) => [...current, ...picked])}
+      />
       <button className="btn" onClick={async () => downloadBlob(await imagesToPdf(files), 'images.pdf')}>Make PDF</button>
     </div>
   )

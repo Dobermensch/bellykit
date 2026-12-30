@@ -461,8 +461,8 @@ export function generatePassword(length: number, opts: { upper: boolean; lower: 
     opts.symbols ? '!@#$%' : '',
   ].join('')
   if (!sets) throw new Error('Choose at least one character set')
-  const size = Math.max(4, Math.min(128, Math.floor(length) || 16))
-  return [...random(size)].map((b) => sets[b % sets.length]).join('')
+  if (!Number.isInteger(length) || length < 4 || length > 128) throw new Error('Length must be a whole number from 4 to 128')
+  return [...random(length)].map((b) => sets[b % sets.length]).join('')
 }
 
 export function uniquePassphrase(words: string[], count: number, randomIndex: (max: number) => number) {

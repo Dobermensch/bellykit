@@ -58,6 +58,18 @@ export type StagedFile = {
   detected: string
 }
 
+const HANDOFF_KEY = 'bellykit:handoff'
+
+export function markHandoff() {
+  sessionStorage.setItem(HANDOFF_KEY, '1')
+}
+
+export function consumeHandoff() {
+  const ready = sessionStorage.getItem(HANDOFF_KEY) === '1'
+  sessionStorage.removeItem(HANDOFF_KEY)
+  return ready
+}
+
 export async function stageFile(file: StagedFile) {
   const db = await openDb()
   await new Promise<void>((resolve, reject) => {
