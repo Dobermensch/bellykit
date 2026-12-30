@@ -248,6 +248,16 @@ function dictNumber(source: string, key: string) {
   return match ? Number(match[1]) : 0
 }
 
+function topLevelNumber(source: string, key: string) {
+  let flat = source
+  let previous = ''
+  while (flat !== previous) {
+    previous = flat
+    flat = flat.replace(/<<[^<>]*>>/g, ' ')
+  }
+  return dictNumber(flat, key)
+}
+
 function fileId(text: string) {
   const match = /\/ID\s*\[\s*<([0-9A-Fa-f]+)>/.exec(text)
   if (!match) return new Uint8Array()
@@ -344,9 +354,9 @@ export async function decryptPdf(bytes: Uint8Array, password: string) {
   const objects = parseObjects(text, bytes)
   const encryptObj = objects.find((obj) => obj.num === Number(encryptRef?.[1]))
   if (!encryptObj) throw new Error('Encrypted PDF is missing its encryption dictionary')
-  const revision = dictNumber(encryptObj.body, 'R')
-  const permissions = dictNumber(encryptObj.body, 'P')
-  const length = (dictNumber(encryptObj.body, 'Length') || 40) / 8
+  const revision = topLevelNumber(encryptObj.body, 'R')
+  const permissions = topLevelNumber(encryptObj.body, 'P')
+  const length = (topLevelNumber(encryptObj.body, 'Length') || 40) / 8
   const owner = dictBytes(encryptObj.body, 'O')
   const user = dictBytes(encryptObj.body, 'U')
   if (!owner || !user) throw new Error('Encrypted PDF is missing password hashes')

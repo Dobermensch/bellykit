@@ -60,6 +60,19 @@ describe('pdf security', () => {
     await expect(decryptPdf(new TextEncoder().encode('%PDF-1.7\n/Encrypt\n'), 'x')).rejects.toThrow(/encryption dictionary/)
   })
 
+  it('opens an AES-128 file whose crypt filter lists Length before the key length', async () => {
+    const bytes = new Uint8Array(readFileSync('tests/pdf-samples/aes128-nested-length.pdf'))
+    const dict = new TextDecoder('latin1').decode(bytes)
+    expect(dict.indexOf('/Length 16')).toBeGreaterThan(-1)
+    expect(dict.indexOf('/Length 16')).toBeLessThan(dict.indexOf('/Length 128'))
+    await expect(decryptPdf(bytes, 'wrong')).rejects.toThrow(/password/)
+    const plain = await decryptPdf(bytes, 'userpw')
+    expect((await PDFDocument.load(plain)).getPage(0).getWidth()).toBe(300)
+    const unlocked = await unlockPdf(new Blob([bytes], { type: 'application/pdf' }), 'userpw')
+    expect(unlocked.note).toMatch(/Original page content/)
+    expect((await PDFDocument.load(await unlocked.blob.arrayBuffer())).getPage(0).getHeight()).toBe(200)
+  })
+
   it('decrypts RC4 and AES-256 files and rejects bad passwords', async () => {
     for (const name of ['enc40.pdf', 'enc128.pdf', 'enc256.pdf']) {
       const bytes = new Uint8Array(readFileSync(`tests/pdf-samples/${name}`))
