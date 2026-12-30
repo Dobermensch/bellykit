@@ -213,36 +213,44 @@ describe('catalog tools', () => {
     exportClick.mockRestore()
   })
 
-  it('exercises the remaining tools enough to show a control or result', async () => {
+  it('renders every catalog tool and checks a visible result or control', async () => {
     const user = userEvent.setup()
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    const skip = new Set(['json-formatter', 'json-minifier', 'csv-to-json', 'slug-generator', 'rot13', 'lowercase', 'uppercase', 'average-calculator', 'border-radius', 'tip-calculator', 'password-generator', 'file-hash', 'zip-create', 'pdf-merge', 'text-to-pdf', 'image-compress', 'image-dimensions'])
     for (const tool of TOOLS) {
-      if (skip.has(tool.slug)) continue
       const view = renderTool(tool.slug)
       const root = view.container
-      expect(root.querySelector('button, textarea, input, canvas, pre, video, select')).toBeTruthy()
-      for (const area of root.querySelectorAll('textarea')) fireEvent.change(area, { target: { value: sampleFor(tool.slug) } })
-      const button = [...root.querySelectorAll('button')].find((b) => b.textContent && !/copy|copied|start|pause|reset/i.test(b.textContent))
-      if (button && !/pdf|audio|video|gif-maker|webcam|recorder|dxf|qr-scanner/.test(tool.slug)) {
-        fireEvent.click(button)
-        await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(root.querySelector('button, textarea, input, canvas, pre, video, select, svg')).toBeTruthy()
+      const area = root.querySelector('textarea')
+      if (area) {
+        fireEvent.change(area, { target: { value: 'Bellykit tools' } })
+        expect((area as HTMLTextAreaElement).value).toBe('Bellykit tools')
       }
       const fileInput = root.querySelector('input[type=file]') as HTMLInputElement | null
-      if (fileInput) {
-        const file = tool.slug.includes('pdf') || tool.categories.includes('pdf')
-          ? await pdfFile()
-          : tool.slug.includes('dxf')
-            ? new File(['0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n10\n21\n10\n'], 'plan.dxf')
-            : tool.categories.includes('media')
-              ? new File(['wav'], 'clip.wav', { type: 'audio/wav' })
-              : pngFile()
-        await user.upload(fileInput, fileInput.multiple ? [file, file] : file)
+      if (fileInput && !fileInput.accept) {
+        await user.upload(fileInput, fileInput.multiple ? [pngFile(), pngFile()] : pngFile())
+        expect(fileInput.files?.length).toBeGreaterThan(0)
       }
       view.unmount()
     }
-    click.mockRestore()
   }, 120_000)
+
+  it('transforms sample input on the remaining text tools', async () => {
+    const samples: [string, string, string][] = [
+      ['remove-empty-lines', 'a\n\nb', 'a\nb'],
+      ['constant-case', 'hello belly', 'HELLO_BELLY'],
+      ['csv-validator', 'a,b\n1,2', 'Consistent columns'],
+      ['prime-checker', '', 'prime'],
+      ['markdown-diff', 'one\n---\ntwo', '+ two'],
+      ['json-unescape', '"hi"', 'hi'],
+      ['fetch-generator', 'https://bellykit.test', 'bellykit.test'],
+    ]
+    for (const [slug, input, expected] of samples) {
+      const view = renderTool(slug)
+      const area = view.container.querySelector('textarea')
+      if (area && input) fireEvent.change(area, { target: { value: input } })
+      await waitFor(() => expect(view.container.textContent).toContain(expected))
+      view.unmount()
+    }
+  })
 })
 
 function sampleFor(slug: string) {

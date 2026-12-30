@@ -242,7 +242,13 @@ function UnitConverter() {
   const result = kind === 'length' ? convertLength(value, from, to) : kind === 'weight' ? convertWeight(value, from, to) : convertTemp(value, from, to)
   return (
     <div className="stack">
-      <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
+      <select value={kind} onChange={(e) => {
+        const next = e.target.value as typeof kind
+        setKind(next)
+        if (next === 'length') { setFrom('m'); setTo('ft') }
+        if (next === 'weight') { setFrom('kg'); setTo('lb') }
+        if (next === 'temp') { setFrom('C'); setTo('F') }
+      }}>
         <option value="length">Length</option>
         <option value="weight">Weight</option>
         <option value="temp">Temperature</option>

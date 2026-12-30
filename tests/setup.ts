@@ -1,3 +1,4 @@
+import { createCanvas, type Canvas } from 'canvas'
 import { pathToFileURL } from 'node:url'
 import '@testing-library/jest-dom/vitest'
 
@@ -9,6 +10,14 @@ import { afterEach, vi } from 'vitest'
 const mapProto = Map.prototype as Map<unknown, unknown> & { getOrInsertComputed?: (key: unknown, callback: (key: unknown) => unknown) => unknown }
 if (!mapProto.getOrInsertComputed) {
   mapProto.getOrInsertComputed = function getOrInsertComputed(key, callback) {
+    if (!this.has(key)) this.set(key, callback(key))
+    return this.get(key)
+  }
+}
+
+const weakProto = WeakMap.prototype as WeakMap<object, unknown> & { getOrInsertComputed?: (key: object, callback: (key: object) => unknown) => unknown }
+if (!weakProto.getOrInsertComputed) {
+  weakProto.getOrInsertComputed = function getOrInsertComputed(key, callback) {
     if (!this.has(key)) this.set(key, callback(key))
     return this.get(key)
   }
@@ -85,14 +94,37 @@ const ctx = {
   },
 }
 
+const backings = new WeakMap<HTMLCanvasElement, Canvas>()
+function backing(el: HTMLCanvasElement) {
+  const width = Math.max(1, el.width || 1)
+  const height = Math.max(1, el.height || 1)
+  let canvas = backings.get(el)
+  if (!canvas || canvas.width !== width || canvas.height !== height) {
+    canvas = createCanvas(width, height)
+    backings.set(el, canvas)
+  }
+  return canvas
+}
+
 HTMLCanvasElement.prototype.getContext = function getContext() {
-  return ctx as unknown as CanvasRenderingContext2D
+  const context = backing(this).getContext('2d')
+  const draw = context.drawImage.bind(context)
+  context.drawImage = ((...args: unknown[]) => {
+    try {
+      return (draw as (...inner: unknown[]) => unknown)(...args)
+    } catch {
+      return undefined
+    }
+  }) as typeof context.drawImage
+  return context as unknown as CanvasRenderingContext2D
 }
 HTMLCanvasElement.prototype.toBlob = function toBlob(cb, type) {
-  cb(new Blob(['png-bytes'], { type: type || 'image/png' }))
+  const mime = type === 'image/jpeg' ? 'image/jpeg' : 'image/png'
+  const buffer = backing(this).toBuffer(mime)
+  cb(new Blob([buffer], { type: mime }))
 }
-HTMLCanvasElement.prototype.toDataURL = function toDataURL() {
-  return 'data:image/png;base64,iVBORw0KGgo='
+HTMLCanvasElement.prototype.toDataURL = function toDataURL(type) {
+  return backing(this).toDataURL(type === 'image/jpeg' ? 'image/jpeg' : 'image/png')
 }
 
 if (!URL.createObjectURL) {

@@ -616,7 +616,7 @@ function makeMore(slug: string): () => ReactElement {
     return () => <MultiImage mode={mode} />
   }
   if (slug.includes('mockup') || slug.includes('frame') || slug === 'screenshot-studio') return () => <FrameMock kind={slug} />
-  if (slug.includes('image') || slug.includes('photo') || slug.includes('filter') || slug.includes('background') || slug === 'add-caption' || slug === 'add-text-to-image') {
+  if (slug.includes('image') || slug.includes('photo') || slug.includes('filter') || slug.includes('background') || slug === 'add-caption' || slug === 'add-text-to-image' || /gamma|hue-shift|film-grain|colorize|edge-detection|emboss|sharpen|halftone|threshold|vignette|solarize|posterize|green-screen|duotone/.test(slug)) {
     const mode = slug.includes('border') ? 'border' : slug.includes('threshold') ? 'threshold' : slug.includes('poster') ? 'posterize' : slug.includes('gamma') ? 'gamma' : slug.includes('hue') ? 'hue' : slug.includes('solar') ? 'solarize' : slug.includes('vignette') ? 'vignette' : slug.includes('grain') ? 'grain' : slug.includes('green') || slug.includes('background') ? 'green' : slug.includes('edge') ? 'edge' : slug.includes('emboss') ? 'emboss' : slug.includes('sketch') ? 'sketch' : slug.includes('sharp') ? 'sharpen' : slug.includes('pixel') ? 'pixel' : slug.includes('half') ? 'halftone' : slug.includes('blind') ? 'blind' : slug.includes('duo') ? 'duotone' : 'viewer'
     return () => <ImageFx mode={mode} />
   }
