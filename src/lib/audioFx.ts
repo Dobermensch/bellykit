@@ -39,8 +39,8 @@ export function resample(buffer: AudioBuffer, ratio: number) {
       const pos = i * ratio
       const left = Math.floor(pos)
       const frac = pos - left
-      const a = src[left] ?? 0
-      const b = src[Math.min(src.length - 1, left + 1)] ?? a
+      const a = src[left]
+      const b = src[Math.min(src.length - 1, left + 1)]
       dest[i] = a + (b - a) * frac
     }
   }
@@ -52,21 +52,42 @@ export function timeStretch(buffer: AudioBuffer, factor: number) {
   const out = new OfflineAudioContext(buffer.numberOfChannels, target, buffer.sampleRate).createBuffer(buffer.numberOfChannels, target, buffer.sampleRate)
   const window = 1024
   const hopOut = 256
-  const hopIn = Math.max(1, hopOut / factor)
+  const hopIn = hopOut / factor
+  const search = 192
+  const overlap = window - hopOut
   for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
     const src = channelData(buffer, ch)
     const dest = out.getChannelData(ch)
     const weight = new Float32Array(target)
-    let inPos = 0
+    let expected = 0
+    let previous = 0
     for (let outPos = 0; outPos < target; outPos += hopOut) {
-      const start = Math.min(Math.max(0, src.length - 1), Math.round(inPos))
+      let start = Math.round(expected)
+      if (outPos > 0) {
+        let best = -Infinity
+        const from = Math.max(0, Math.round(expected) - search)
+        const to = Math.min(src.length - overlap - 1, Math.round(expected) + search)
+        for (let candidate = from; candidate <= to; candidate++) {
+          let score = 0
+          for (let i = 0; i < overlap; i += 2) {
+            score += dest[outPos + i] * src[candidate + i]
+          }
+          if (score > best) {
+            best = score
+            start = candidate
+          }
+        }
+      }
+      start = Math.max(0, Math.min(src.length - 1, start))
       for (let i = 0; i < window && outPos + i < target && start + i < src.length; i++) {
         const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / window)
         dest[outPos + i] += src[start + i] * w
         weight[outPos + i] += w
       }
-      inPos += hopIn
+      previous = start
+      expected += hopIn
     }
+    void previous
     for (let i = 0; i < target; i++) if (weight[i] > 0) dest[i] /= weight[i]
   }
   return out

@@ -1,5 +1,5 @@
 import JSZip from 'jszip'
-import { PDFDocument, StandardFonts, rgb, degrees } from 'pdf-lib'
+import { PDFArray, PDFDocument, PDFName, PDFRawStream, StandardFonts, rgb, degrees } from 'pdf-lib'
 import { canvasToBlob } from './image'
 import { loadPdf, renderPdfPages, savePdf } from './pdf'
 
@@ -205,20 +205,76 @@ async function rebuildPdf(file: Blob, password: string | undefined, redact?: str
   return savePdf(out)
 }
 
+async function decodeStream(stream: PDFRawStream) {
+  const raw = stream.getContents()
+  const filter = stream.dict.get(PDFName.of('Filter'))
+  const name = filter ? filter.toString() : ''
+  if (!name.includes('FlateDecode')) return raw
+  const copy = new Uint8Array(raw.byteLength)
+  copy.set(raw)
+  const inflater = new DecompressionStream('deflate')
+  const read = new Response(inflater.readable).arrayBuffer()
+  const writer = inflater.writable.getWriter()
+  await writer.write(copy)
+  await writer.close()
+  return new Uint8Array(await read)
+}
+
+function pageStreams(page: ReturnType<PDFDocument['getPage']>) {
+  const contents = page.node.Contents()
+  if (!contents) return []
+  const items = contents instanceof PDFArray ? contents.asArray() : [contents]
+  return items.map((item) => page.doc.context.lookup(item)).filter((item): item is PDFRawStream => item instanceof PDFRawStream)
+}
+
+function blankPhrase(content: string, phrase: string) {
+  const hex = [...phrase].map((ch) => ch.charCodeAt(0).toString(16).padStart(2, '0')).join('')
+  const blankHex = '20'.repeat(phrase.length)
+  return content.split(phrase).join(' '.repeat(phrase.length)).replace(new RegExp(hex, 'gi'), blankHex)
+}
+
 export async function redactPdf(file: Blob, phrase: string) {
-  return rebuildPdf(file, undefined, phrase || 'CONFIDENTIAL')
+  const needle = phrase.trim() || 'CONFIDENTIAL'
+  const doc = await loadPdf(file)
+  const pages = await pdfjsDoc(file)
+  for (let i = 0; i < doc.getPageCount(); i++) {
+    const page = doc.getPage(i)
+    const src = await pages.getPage(i + 1)
+    const content = await src.getTextContent()
+    let matched = false
+    for (const item of content.items) {
+      if (!('str' in item) || !item.str.includes(needle)) continue
+      matched = true
+      page.drawRectangle({
+        x: item.transform[4],
+        y: item.transform[5] - 2,
+        width: Math.max(12, item.width),
+        height: Math.max(10, item.height || 12),
+        color: rgb(0, 0, 0),
+      })
+    }
+    if (!matched) continue
+    for (const stream of pageStreams(page)) {
+      const decoded = new TextDecoder('latin1').decode(await decodeStream(stream))
+      const next = blankPhrase(decoded, needle)
+      const replacement = doc.context.flateStream(Uint8Array.from(next, (ch) => ch.charCodeAt(0)))
+      const ref = doc.context.register(replacement)
+      page.node.set(PDFName.of('Contents'), ref)
+    }
+  }
+  return savePdf(doc)
 }
 
 export async function unlockPdf(file: Blob, password: string) {
   const bytes = new Uint8Array(await file.arrayBuffer())
-  try {
+  const encrypted = new TextDecoder('latin1').decode(bytes).includes('/Encrypt')
+  if (!encrypted) {
     const doc = await PDFDocument.load(bytes)
     return { blob: await savePdf(doc), note: 'PDF was not encrypted. Pages and text were copied unchanged.' }
-  } catch {
-    return {
-      blob: await rebuildPdf(file, password),
-      note: 'The PDF library cannot decrypt content streams, so the unlocked file keeps the page image and places the extracted text back in its original positions.',
-    }
+  }
+  return {
+    blob: await rebuildPdf(file, password),
+    note: 'This PDF is encrypted. The PDF library cannot decrypt its content streams, so the unlocked file keeps a page image and places the extracted text back at the original positions.',
   }
 }
 

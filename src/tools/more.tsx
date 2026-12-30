@@ -135,16 +135,17 @@ function MultiImage({ mode }: { mode: string }) {
           zip.file(`image-${i + 1}.png`, await canvasToBlob(canvas))
         }
         if (mode === 'split') {
-          const img = imgs[0]
           const zipSplit = new JSZip()
-          const tileW = Math.max(1, Math.floor(img.naturalWidth / 2))
-          const tileH = Math.max(1, Math.floor(img.naturalHeight / 2))
-          for (let row = 0; row < 2; row++) for (let col = 0; col < 2; col++) {
-            const canvas = document.createElement('canvas')
-            canvas.width = tileW
-            canvas.height = tileH
-            canvas.getContext('2d')!.drawImage(img, col * tileW, row * tileH, tileW, tileH, 0, 0, tileW, tileH)
-            zipSplit.file(`tile-${row + 1}-${col + 1}.png`, await canvasToBlob(canvas))
+          for (const [index, img] of imgs.entries()) {
+            const tileW = Math.max(1, Math.floor(img.naturalWidth / 2))
+            const tileH = Math.max(1, Math.floor(img.naturalHeight / 2))
+            for (let row = 0; row < 2; row++) for (let col = 0; col < 2; col++) {
+              const canvas = document.createElement('canvas')
+              canvas.width = tileW
+              canvas.height = tileH
+              canvas.getContext('2d')!.drawImage(img, col * tileW, row * tileH, tileW, tileH, 0, 0, tileW, tileH)
+              zipSplit.file(`image-${index + 1}-tile-${row + 1}-${col + 1}.png`, await canvasToBlob(canvas))
+            }
           }
           downloadBlob(await zipSplit.generateAsync({ type: 'blob' }), 'split.zip')
           return
@@ -408,10 +409,20 @@ function VideoFx({ mode }: { mode: string }) {
   const [file, setFile] = useStagedFile((f) => f.type.startsWith('video/') || f.type.startsWith('image/'))
   const [info, setInfo] = useState('')
   const videoRef = useRef<HTMLVideoElement>(null)
+  const [url, setUrl] = useState('')
+  useEffect(() => {
+    if (!file) {
+      setUrl('')
+      return
+    }
+    const next = URL.createObjectURL(file)
+    setUrl(next)
+    return () => URL.revokeObjectURL(next)
+  }, [file])
   return (
     <div className="stack">
       <FilePick accept="video/*,image/*" file={file} onFile={setFile} />
-      <video ref={videoRef} className="preview" controls src={file ? URL.createObjectURL(file) : undefined} />
+      <video ref={videoRef} className="preview" controls src={url || undefined} />
       <button className="btn" onClick={async () => {
         const video = videoRef.current
         if (!video || !file) return
@@ -425,7 +436,7 @@ function VideoFx({ mode }: { mode: string }) {
           return
         }
         if (mode === 'gif' || mode === 'to-gif' || mode === 'maker-media' || mode === 'frames') {
-          downloadBlob(await videoToGif(video, mode === 'maker-media' ? 8 : 6, mode === 'maker-media' ? 8 : 12), `${mode}.gif`)
+          downloadBlob(await videoToGif(video), `${mode}.gif`)
           return
         }
         try {

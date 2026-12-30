@@ -6,6 +6,18 @@ function u32(n: number) {
   return out
 }
 
+function mpint(bytes: Uint8Array) {
+  let start = 0
+  while (start < bytes.length - 1 && bytes[start] === 0) start++
+  let body = bytes.subarray(start)
+  if (body[0] & 0x80) {
+    const padded = new Uint8Array(body.length + 1)
+    padded.set(body, 1)
+    body = padded
+  }
+  return sshBytes(body)
+}
+
 function sshBytes(bytes: Uint8Array) {
   const out = new Uint8Array(4 + bytes.length)
   out.set(u32(bytes.length), 0)
@@ -44,7 +56,7 @@ export async function generateOpenSshKey() {
     sshBytes(type),
     sshBytes(curve),
     sshBytes(raw),
-    sshBytes(secret),
+    mpint(secret),
     sshBytes(comment),
   ])
   const padded = new Uint8Array(Math.ceil(privateSection.length / 8) * 8)

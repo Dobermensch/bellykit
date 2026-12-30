@@ -20,6 +20,10 @@ function waitFor(video: HTMLVideoElement, event: string, timeout = 1500) {
 export async function prepareVideo(video: HTMLVideoElement) {
   if (video.readyState < 1) await waitFor(video, 'loadedmetadata')
   if (video.readyState < 2) await waitFor(video, 'loadeddata')
+  const started = Date.now()
+  while ((!video.videoWidth || !video.videoHeight) && Date.now() - started < 2000) {
+    await new Promise((resolve) => setTimeout(resolve, 40))
+  }
 }
 
 export function seekVideo(video: HTMLVideoElement, time: number) {
@@ -70,8 +74,12 @@ export async function captureVideoFrames(video: HTMLVideoElement, count: number)
   return frames
 }
 
-export async function videoToGif(video: HTMLVideoElement, frames = 6, delayCs = 12) {
-  return encodeGif(await captureVideoFrames(video, frames), delayCs)
+export async function videoToGif(video: HTMLVideoElement, frames?: number, delayCs?: number) {
+  await prepareVideo(video)
+  const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 1
+  const count = frames ?? Math.max(8, Math.round(duration * 8))
+  const delay = delayCs ?? Math.max(2, Math.round((duration * 100) / count))
+  return encodeGif(await captureVideoFrames(video, count), delay)
 }
 
 function recordingStream(video: HTMLVideoElement, canvas: HTMLCanvasElement, mute: boolean) {
