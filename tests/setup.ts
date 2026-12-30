@@ -1,0 +1,186 @@
+import { pathToFileURL } from 'node:url'
+import '@testing-library/jest-dom/vitest'
+
+;(globalThis as { BELLYKIT_PDF_WORKER?: string }).BELLYKIT_PDF_WORKER = pathToFileURL('/workspace/node_modules/pdfjs-dist/build/pdf.worker.min.mjs').href
+import 'fake-indexeddb/auto'
+import { cleanup } from '@testing-library/react'
+import { afterEach, vi } from 'vitest'
+
+const mapProto = Map.prototype as Map<unknown, unknown> & { getOrInsertComputed?: (key: unknown, callback: (key: unknown) => unknown) => unknown }
+if (!mapProto.getOrInsertComputed) {
+  mapProto.getOrInsertComputed = function getOrInsertComputed(key, callback) {
+    if (!this.has(key)) this.set(key, callback(key))
+    return this.get(key)
+  }
+}
+
+const bytesProto = Uint8Array.prototype as Uint8Array & { toHex?: () => string; toBase64?: () => string }
+if (!bytesProto.toHex) {
+  bytesProto.toHex = function toHex() {
+    return [...this].map((b) => b.toString(16).padStart(2, '0')).join('')
+  }
+}
+
+afterEach(() => {
+  cleanup()
+  localStorage.clear()
+  sessionStorage.clear()
+})
+
+class FakeImage {
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null
+  decoding = 'async'
+  naturalWidth = 16
+  naturalHeight = 12
+  width = 16
+  height = 12
+  set src(_value: string) {
+    queueMicrotask(() => this.onload?.())
+  }
+}
+
+Object.defineProperty(globalThis, 'Image', { writable: true, value: FakeImage })
+
+const ctx = {
+  canvas: null as unknown,
+  fillStyle: '',
+  strokeStyle: '',
+  font: '',
+  globalAlpha: 1,
+  globalCompositeOperation: 'source-over',
+  filter: 'none',
+  lineWidth: 1,
+  fillRect() {},
+  clearRect() {},
+  drawImage() {},
+  getImageData(_x: number, _y: number, w: number, h: number) {
+    return { data: new Uint8ClampedArray(Math.max(1, w) * Math.max(1, h) * 4).fill(180), width: w, height: h }
+  },
+  putImageData() {},
+  createLinearGradient() {
+    return { addColorStop() {} }
+  },
+  measureText(text: string) {
+    return { width: text.length * 7 }
+  },
+  beginPath() {},
+  closePath() {},
+  moveTo() {},
+  lineTo() {},
+  stroke() {},
+  fill() {},
+  arc() {},
+  clip() {},
+  save() {},
+  restore() {},
+  translate() {},
+  rotate() {},
+  scale() {},
+  setTransform() {},
+  fillText() {},
+  strokeText() {},
+  createImageData(w: number, h: number) {
+    return { data: new Uint8ClampedArray(w * h * 4), width: w, height: h }
+  },
+}
+
+HTMLCanvasElement.prototype.getContext = function getContext() {
+  return ctx as unknown as CanvasRenderingContext2D
+}
+HTMLCanvasElement.prototype.toBlob = function toBlob(cb, type) {
+  cb(new Blob(['png-bytes'], { type: type || 'image/png' }))
+}
+HTMLCanvasElement.prototype.toDataURL = function toDataURL() {
+  return 'data:image/png;base64,iVBORw0KGgo='
+}
+
+if (!URL.createObjectURL) {
+  URL.createObjectURL = () => 'blob:bellykit'
+  URL.revokeObjectURL = () => {}
+} else {
+  URL.createObjectURL = () => 'blob:bellykit'
+  URL.revokeObjectURL = () => {}
+}
+
+Object.defineProperty(navigator, 'clipboard', {
+  configurable: true,
+  value: { writeText: vi.fn(async () => {}) },
+})
+
+class FakeAudioBuffer {
+  numberOfChannels = 1
+  sampleRate = 8000
+  length = 800
+  duration = 0.1
+  getChannelData() {
+    return new Float32Array(this.length).fill(0.2)
+  }
+}
+
+class FakeAudioContext {
+  currentTime = 0
+  destination = {}
+  createOscillator() {
+    return { type: 'sine', frequency: { value: 440, setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {}, start() {}, stop() {} }
+  }
+  createBufferSource() {
+    return { buffer: null, connect() {}, start() {}, stop() {} }
+  }
+  createChannelMerger() {
+    return { connect() {} }
+  }
+  createGain() {
+    return { gain: { value: 0.2 }, connect() {} }
+  }
+  createBuffer(_ch: number, length: number, rate: number) {
+    const data = new Float32Array(length)
+    return { numberOfChannels: 1, sampleRate: rate, length, duration: length / rate, getChannelData: () => data }
+  }
+  async decodeAudioData() {
+    return new FakeAudioBuffer()
+  }
+  async close() {}
+}
+
+class FakeOfflineAudioContext extends FakeAudioContext {
+  constructor(_ch: number, length: number, rate: number) {
+    super()
+    this.length = length
+    this.rate = rate
+  }
+  length = 800
+  rate = 8000
+  async startRendering() {
+    return new FakeAudioBuffer()
+  }
+}
+
+Object.defineProperty(globalThis, 'AudioContext', { writable: true, value: FakeAudioContext })
+Object.defineProperty(globalThis, 'OfflineAudioContext', { writable: true, value: FakeOfflineAudioContext })
+
+class FakeMediaRecorder {
+  state = 'inactive'
+  ondataavailable: ((e: { data: Blob }) => void) | null = null
+  onstop: (() => void) | null = null
+  start() {
+    this.state = 'recording'
+  }
+  stop() {
+    this.state = 'inactive'
+    this.ondataavailable?.({ data: new Blob(['rec'], { type: 'audio/webm' }) })
+    this.onstop?.()
+  }
+}
+Object.defineProperty(globalThis, 'MediaRecorder', { writable: true, value: FakeMediaRecorder })
+
+Object.defineProperty(navigator, 'mediaDevices', {
+  configurable: true,
+  value: {
+    getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }),
+    getDisplayMedia: async () => ({ getTracks: () => [{ stop() {} }] }),
+  },
+})
+
+HTMLMediaElement.prototype.play = async () => {}
+HTMLMediaElement.prototype.pause = () => {}

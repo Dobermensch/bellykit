@@ -142,13 +142,23 @@ export function DualTool({
   const [a, setA] = useState('')
   const [b, setB] = useState('')
   const [out, setOut] = useState('')
+  const [error, setError] = useState('')
   return (
     <div className="stack">
       <div className="split">
         <textarea placeholder={left} value={a} onChange={(e) => setA(e.target.value)} />
         <textarea placeholder={right} value={b} onChange={(e) => setB(e.target.value)} />
       </div>
-      <button className="btn" onClick={() => setOut(run(a, b))}>Compare</button>
+      <button className="btn" onClick={() => {
+        try {
+          setError('')
+          setOut(run(a, b))
+        } catch (err) {
+          setOut('')
+          setError(err instanceof Error ? err.message : 'Could not compare those inputs')
+        }
+      }}>Compare</button>
+      {error && <div className="error">{error}</div>}
       <Output value={out} />
     </div>
   )

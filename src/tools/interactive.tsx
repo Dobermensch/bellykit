@@ -484,7 +484,13 @@ function JwtGen() {
     <div className="stack">
       <textarea value={payload} onChange={(e) => setPayload(e.target.value)} />
       <input type="text" value={secret} onChange={(e) => setSecret(e.target.value)} />
-      <button className="btn" onClick={async () => setOut(await hmacJwt({ alg: 'HS256', typ: 'JWT' }, JSON.parse(payload), secret))}>Sign</button>
+      <button className="btn" onClick={async () => {
+        try {
+          setOut(await hmacJwt({ alg: 'HS256', typ: 'JWT' }, JSON.parse(payload), secret))
+        } catch (err) {
+          setOut(err instanceof Error ? err.message : 'Could not sign that payload')
+        }
+      }}>Sign</button>
       <Output value={out} />
     </div>
   )

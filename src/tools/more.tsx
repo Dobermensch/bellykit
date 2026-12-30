@@ -2,12 +2,13 @@ import { useEffect, useState, type ReactElement } from 'react'
 import JSZip from 'jszip'
 import mammoth from 'mammoth'
 import { PDFDocument } from 'pdf-lib'
+import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { decodeAudio, encodeWav } from '../lib/audio'
 import { randomBytes, toBase64 } from '../lib/crypto'
 import { csvToObjects, objectsToCsv, parseCsv, toCsv } from '../lib/csv'
 import { downloadBlob, downloadText } from '../lib/download'
 import { canvasToBlob, drawToCanvas, loadImage, processPixels } from '../lib/image'
-import { extractPages, loadPdf, renderPdfPages, savePdf, textToPdf } from '../lib/pdf'
+import { extractPages, loadPdf, renderPdfPages, resolvePdfWorker, savePdf, textToPdf } from '../lib/pdf'
 import { ALIASES, MORE_TOOLS } from '../moreCatalog'
 import { FILE_COMPONENTS } from './files'
 import { IMAGE_COMPONENTS } from './images'
@@ -414,7 +415,7 @@ function UnlockPdf() {
         try {
           setError('')
           const pdfjs = await import('pdfjs-dist')
-          pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString()
+          pdfjs.GlobalWorkerOptions.workerSrc = resolvePdfWorker(pdfWorker)
           const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), password }).promise
           const out = await PDFDocument.create()
           for (let i = 1; i <= pdf.numPages; i++) {
