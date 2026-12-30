@@ -7,6 +7,7 @@ describe('crypto', () => {
     const cipher = await encryptText('secret payload', 'passphrase')
     expect(cipher).not.toContain('secret')
     await expect(decryptText(cipher, 'passphrase')).resolves.toBe('secret payload')
+    await expect(decryptText(cipher, 'wrong-password')).rejects.toThrow()
   })
 
   it('generates a 6-digit totp', async () => {

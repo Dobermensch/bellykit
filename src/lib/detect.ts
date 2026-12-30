@@ -21,6 +21,7 @@ export async function detectFile(file: File): Promise<{ kind: DetectedKind; labe
   const name = file.name.toLowerCase()
   const mime = file.type || 'application/octet-stream'
 
+  if (name.endsWith('.dxf') || mime === 'image/vnd.dxf' || mime === 'application/dxf') return { kind: 'dxf', label: 'DXF drawing', mime: 'application/dxf' }
   if (startsWith(buf, [0x89, 0x50, 0x4e, 0x47]) || mime.startsWith('image/png')) return { kind: 'image', label: 'PNG image', mime: 'image/png' }
   if (startsWith(buf, [0xff, 0xd8, 0xff]) || mime === 'image/jpeg') return { kind: 'image', label: 'JPEG image', mime: 'image/jpeg' }
   if (startsWith(buf, [0x47, 0x49, 0x46]) || mime === 'image/gif') return { kind: 'image', label: 'GIF image', mime: 'image/gif' }
@@ -29,7 +30,6 @@ export async function detectFile(file: File): Promise<{ kind: DetectedKind; labe
   if (startsWith(buf, [0x25, 0x50, 0x44, 0x46]) || mime === 'application/pdf' || name.endsWith('.pdf')) return { kind: 'pdf', label: 'PDF document', mime: 'application/pdf' }
   if (startsWith(buf, [0x50, 0x4b, 0x03, 0x04]) || name.endsWith('.zip')) return { kind: 'zip', label: 'ZIP archive', mime: 'application/zip' }
   if (name.endsWith('.svg') || mime === 'image/svg+xml') return { kind: 'svg', label: 'SVG graphic', mime: 'image/svg+xml' }
-  if (name.endsWith('.dxf')) return { kind: 'dxf', label: 'DXF drawing', mime: 'application/dxf' }
   if (name.endsWith('.json') || mime === 'application/json') return { kind: 'json', label: 'JSON data', mime: 'application/json' }
   if (name.endsWith('.csv') || mime === 'text/csv') return { kind: 'csv', label: 'CSV table', mime: 'text/csv' }
   if (mime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|flac)$/.test(name)) return { kind: 'audio', label: 'Audio file', mime }
@@ -46,7 +46,7 @@ export async function detectFile(file: File): Promise<{ kind: DetectedKind; labe
 }
 
 export const KIND_TOOLS: Record<DetectedKind, string[]> = {
-  image: ['image-compress', 'image-resize', 'image-convert', 'image-crop', 'photo-editor', 'image-to-pdf', 'favicon-generator', 'exif-remover'],
+  image: ['image-compress', 'image-resize', 'image-convert', 'image-crop', 'photo-editor', 'images-to-pdf', 'favicon-generator', 'exif-remover'],
   pdf: ['pdf-merge', 'pdf-split', 'pdf-compress', 'pdf-to-images', 'pdf-to-text', 'pdf-rotate', 'pdf-watermark'],
   json: ['json-formatter', 'json-studio', 'json-to-csv', 'json-validator', 'json-minifier', 'yaml-to-json'],
   csv: ['csv-to-json', 'csv-studio', 'json-to-csv', 'csv-to-sql'],

@@ -486,18 +486,25 @@ function CombineTool() {
 function BatchTool({ mode }: { mode: 'resize' | 'convert' }) {
   const [files, setFiles] = useState<File[]>([])
   const [w, setW] = useState(800)
+  const [upscale, setUpscale] = useState(false)
   return (
     <div className="stack">
       <FilePick accept="image/*" multiple files={files} onFiles={setFiles} />
       {mode === 'resize' && <input type="number" value={w} onChange={(e) => setW(Number(e.target.value))} />}
+      {mode === 'resize' && (
+        <label>
+          <input type="checkbox" checked={upscale} onChange={(e) => setUpscale(e.target.checked)} /> Allow upscaling
+        </label>
+      )}
       <button
         className="btn"
         onClick={async () => {
           const zip = new JSZip()
           for (const file of files) {
             const img = await loadImage(file)
-            const height = Math.round((w / img.naturalWidth) * img.naturalHeight)
-            const canvas = mode === 'resize' ? drawToCanvas(img, w, height) : drawToCanvas(img, img.naturalWidth, img.naturalHeight)
+            const targetW = mode === 'resize' ? (upscale ? w : Math.min(w, img.naturalWidth)) : img.naturalWidth
+            const height = Math.round((targetW / img.naturalWidth) * img.naturalHeight)
+            const canvas = mode === 'resize' ? drawToCanvas(img, targetW, height) : drawToCanvas(img, img.naturalWidth, img.naturalHeight)
             const blob = await canvasToBlob(canvas, mode === 'convert' ? 'image/webp' : 'image/png', 0.85)
             zip.file(file.name.replace(/\.\w+$/, mode === 'convert' ? '.webp' : '.png'), blob)
           }

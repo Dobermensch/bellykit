@@ -7,15 +7,21 @@ import {
   csvToJson,
   decodeJwt,
   formatJson,
+  formatSql,
+  generatePassword,
   jsonToCsv,
   loanPayment,
+  markdownToPlain,
   slugify,
   stats,
   subnetInfo,
+  tipBreakdown,
   uniqueLines,
+  uniquePassphrase,
   wordStats,
 } from '../../src/lib/logic'
-import { searchTools, TOOLS, toolsInCategory, CATEGORIES } from '../../src/catalog'
+import { KIND_TOOLS, detectFile } from '../../src/lib/detect'
+import { searchTools, TOOL_MAP, TOOLS, toolsInCategory, CATEGORIES } from '../../src/catalog'
 
 describe('catalog', () => {
   it('covers all 12 categories with working tools', () => {
@@ -73,6 +79,31 @@ describe('developer helpers', () => {
 })
 
 describe('math and color', () => {
+  it('formats SQL on word boundaries and reports no mode for unique values', () => {
+    const formatted = formatSql("SELECT id FROM orders WHERE status = 'paid' ORDER BY id")
+    expect(formatted).toContain('FROM orders')
+    expect(formatted).toContain('ORDER BY id')
+    expect(formatted).not.toMatch(/FROM\s*\/\s*or/)
+    expect(formatted).not.toContain('OR DER')
+    expect(stats([1, 2, 3, 4, 5]).mode).toBeNull()
+    expect(stats([1, 2, 2, 3]).mode).toBe(2)
+    expect(tipBreakdown(80, 18, 2)).toEqual({ tip: 14.4, total: 94.4, each: 47.2 })
+    expect(markdownToPlain('# Bellykit')).toBe('Bellykit')
+    const password = generatePassword(12, { upper: false, lower: true, digits: true, symbols: false }, (n) => Uint8Array.from({ length: n }, (_, i) => i + 3))
+    expect(password).toHaveLength(12)
+    expect(password).toMatch(/^[a-z0-9]+$/)
+    const phrase = uniquePassphrase(['amber', 'cedar', 'harbor', 'lotus', 'pebble'], 5, (max) => 0 % max)
+    expect(new Set(phrase.split('-')).size).toBe(5)
+  })
+
+  it('detects DXF by extension before generic image MIME types', async () => {
+    const file = new File(['0\nSECTION\n'], 'plan.dxf', { type: 'image/vnd.dxf' })
+    await expect(detectFile(file)).resolves.toMatchObject({ kind: 'dxf' })
+    expect(KIND_TOOLS.image).toContain('images-to-pdf')
+    expect(KIND_TOOLS.image.every((slug) => TOOL_MAP.has(slug))).toBe(true)
+    expect(KIND_TOOLS.dxf).toContain('dxf-viewer')
+  })
+
   it('computes stats, loans, and contrast', () => {
     const s = stats([1, 2, 3, 4])
     expect(s.mean).toBe(2.5)

@@ -18,12 +18,15 @@ import {
   convertTemp,
   convertWeight,
   fromRoman,
+  generatePassword,
   loanPayment,
   numberToWords,
   paletteFrom,
   profitMargin,
   subnetInfo,
+  tipBreakdown,
   toRoman,
+  uniquePassphrase,
 } from '../lib/logic'
 import { hmacJwt, totp } from '../lib/totp'
 import { FilePick, Output, useStagedFile } from './kit'
@@ -337,22 +340,36 @@ function Stopwatch() {
 
 function RandomBits({ kind }: { kind: 'password' | 'pin' | 'hex' | 'secret' | 'number' | 'dice' | 'passphrase' }) {
   const [out, setOut] = useState('')
+  const [length, setLength] = useState(20)
+  const [upper, setUpper] = useState(true)
+  const [lower, setLower] = useState(true)
+  const [digits, setDigits] = useState(true)
+  const [symbols, setSymbols] = useState(true)
   const words = ['amber', 'cedar', 'harbor', 'lotus', 'pebble', 'quartz', 'signal', 'willow']
   return (
     <div className="stack">
+      {kind === 'password' && (
+        <>
+          <label className="field">Length
+            <input type="number" min={4} max={128} value={length} onChange={(e) => setLength(Number(e.target.value))} />
+          </label>
+          <label><input type="checkbox" checked={upper} onChange={(e) => setUpper(e.target.checked)} /> Uppercase</label>
+          <label><input type="checkbox" checked={lower} onChange={(e) => setLower(e.target.checked)} /> Lowercase</label>
+          <label><input type="checkbox" checked={digits} onChange={(e) => setDigits(e.target.checked)} /> Digits</label>
+          <label><input type="checkbox" checked={symbols} onChange={(e) => setSymbols(e.target.checked)} /> Symbols</label>
+        </>
+      )}
       <button
         className="btn"
         onClick={() => {
           if (kind === 'password') {
-            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%'
-            const bytes = randomBytes(20)
-            setOut([...bytes].map((b) => chars[b % chars.length]).join(''))
+            setOut(generatePassword(length, { upper, lower, digits, symbols }, randomBytes))
           } else if (kind === 'pin') setOut(String(randomBytes(1)[0] % 1000000).padStart(6, '0'))
           else if (kind === 'hex') setOut([...randomBytes(16)].map((b) => b.toString(16).padStart(2, '0')).join(''))
           else if (kind === 'secret') setOut(toBase64(randomBytes(32)))
           else if (kind === 'number') setOut(String(randomBytes(2)[0] + 1))
           else if (kind === 'dice') setOut(String((randomBytes(1)[0] % 6) + 1))
-          else setOut(Array.from({ length: 5 }, () => words[randomBytes(1)[0] % words.length]).join('-'))
+          else setOut(uniquePassphrase(words, 5, (max) => randomBytes(1)[0] % max))
         }}
       >
         Generate
@@ -383,13 +400,27 @@ function CryptoText({ decrypt = false }: { decrypt?: boolean }) {
   const [text, setText] = useState('')
   const [password, setPassword] = useState('')
   const [out, setOut] = useState('')
+  const [error, setError] = useState('')
   return (
     <div className="stack">
       <textarea value={text} onChange={(e) => setText(e.target.value)} />
       <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-      <button className="btn" onClick={async () => setOut(decrypt ? await decryptText(text, password) : await encryptText(text, password))}>
+      <button
+        className="btn"
+        onClick={async () => {
+          try {
+            setError('')
+            setOut('')
+            setOut(decrypt ? await decryptText(text, password) : await encryptText(text, password))
+          } catch {
+            setOut('')
+            setError(decrypt ? 'Could not decrypt. Check the password and ciphertext.' : 'Could not encrypt that text.')
+          }
+        }}
+      >
         {decrypt ? 'Decrypt' : 'Encrypt'}
       </button>
+      {error && <div className="error">{error}</div>}
       <Output value={out} />
     </div>
   )
@@ -825,7 +856,10 @@ export const INTERACTIVE_COMPONENTS: Record<string, () => ReactElement> = {
   'dice-roller': () => <RandomBits kind="dice" />,
   'roman-numerals': Roman,
   'number-to-words': Words,
-  'tip-calculator': () => <Calc fields={[{ key: 'b', label: 'Bill', value: 80 }, { key: 't', label: 'Tip %', value: 18 }, { key: 'n', label: 'People', value: 2 }]} compute={(v) => `tip ${(v.b * v.t) / 100} total ${v.b * (1 + v.t / 100)} each ${(v.b * (1 + v.t / 100)) / v.n}`} />,
+  'tip-calculator': () => <Calc fields={[{ key: 'b', label: 'Bill', value: 80 }, { key: 't', label: 'Tip %', value: 18 }, { key: 'n', label: 'People', value: 2 }]} compute={(v) => {
+    const tip = tipBreakdown(v.b, v.t, v.n)
+    return `tip ${tip.tip.toFixed(2)} total ${tip.total.toFixed(2)} each ${tip.each.toFixed(2)}`
+  }} />,
   'discount-calculator': () => <Calc fields={[{ key: 'p', label: 'Price', value: 120 }, { key: 'd', label: 'Discount %', value: 25 }]} compute={(v) => `sale ${v.p * (1 - v.d / 100)} save ${v.p * (v.d / 100)}`} />,
   'vat-calculator': () => <Calc fields={[{ key: 'p', label: 'Net', value: 100 }, { key: 'v', label: 'VAT %', value: 20 }]} compute={(v) => `gross ${v.p * (1 + v.v / 100)}`} />,
   'roi-calculator': () => <Calc fields={[{ key: 'c', label: 'Cost', value: 100 }, { key: 'r', label: 'Return', value: 140 }]} compute={(v) => `${(((v.r - v.c) / v.c) * 100).toFixed(1)}%`} />,

@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import JSZip from 'jszip'
 import { PDFDocument } from 'pdf-lib'
 import { downloadBlob } from '../lib/download'
@@ -6,12 +6,13 @@ import { canvasToBlob } from '../lib/image'
 import {
   extractPages,
   imagesToPdf,
+  compressPdf,
   loadPdf,
+  markdownToPdf,
   mergePdfs,
   numberPdfPages,
   renderPdfPages,
   rotatePdf,
-  savePdf,
   stampPdf,
   stripPdfMetadata,
   textToPdf,
@@ -23,7 +24,11 @@ function PdfFile({ onFile, file }: { onFile: (f: File | null) => void; file: Fil
 }
 
 function MergeTool() {
+  const [staged] = useStagedFile((f) => f.type === 'application/pdf' || f.name.endsWith('.pdf'))
   const [files, setFiles] = useState<File[]>([])
+  useEffect(() => {
+    if (staged) setFiles((current) => (current.length ? current : [staged]))
+  }, [staged])
   return (
     <div className="stack">
       <FilePick accept="application/pdf" multiple files={files} onFiles={setFiles} />
@@ -141,7 +146,7 @@ function TextPdf({ markdown = false }: { markdown?: boolean }) {
   return (
     <div className="stack">
       <textarea value={text} onChange={(e) => setText(e.target.value)} />
-      <button className="btn" onClick={async () => downloadBlob(await textToPdf(text, markdown ? 'Markdown' : 'Document'), 'document.pdf')}>Export PDF</button>
+      <button className="btn" onClick={async () => downloadBlob(markdown ? await markdownToPdf(text) : await textToPdf(text, 'Document'), 'document.pdf')}>Export PDF</button>
     </div>
   )
 }
@@ -209,7 +214,7 @@ function Watermark() {
 export const PDF_COMPONENTS: Record<string, () => ReactElement> = {
   'pdf-merge': MergeTool,
   'pdf-split': SplitTool,
-  'pdf-compress': () => <SimplePdf action={async (file) => savePdf(await loadPdf(file))} />,
+  'pdf-compress': () => <SimplePdf action={compressPdf} />,
   'pdf-rotate': () => <SimplePdf action={(file) => rotatePdf(file, 90)} />,
   'pdf-extract': () => <PagesTool mode="extract" />,
   'pdf-delete-pages': () => <PagesTool mode="delete" />,

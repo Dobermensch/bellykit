@@ -288,9 +288,13 @@ export function lineDiff(a: string, b: string) {
 }
 
 export function formatSql(sql: string) {
+  const keywords = ['ORDER BY', 'GROUP BY', 'INSERT INTO', 'LEFT JOIN', 'RIGHT JOIN', 'INNER JOIN', 'SELECT', 'FROM', 'WHERE', 'AND', 'OR', 'JOIN', 'INSERT', 'VALUES', 'UPDATE', 'SET', 'DELETE', 'LIMIT']
+  const pattern = new RegExp(`\\b(${keywords.map((k) => k.replace(/ /g, '\\s+')).join('|')})\\b`, 'gi')
   return sql
     .replace(/\s+/g, ' ')
-    .replace(/\s*(SELECT|FROM|WHERE|AND|OR|JOIN|LEFT|RIGHT|INNER|GROUP BY|ORDER BY|INSERT|VALUES|UPDATE|SET|DELETE|LIMIT)\s*/gi, '\n$1 ')
+    .trim()
+    .replace(pattern, (match) => `\n${match.toUpperCase().replace(/\s+/g, ' ')}`)
+    .replace(/^\n/, '')
     .trim()
 }
 
@@ -422,8 +426,53 @@ export function stats(values: number[]) {
   const variance = values.reduce((a, b) => a + (b - mean) ** 2, 0) / values.length
   const freq = new Map<number, number>()
   values.forEach((v) => freq.set(v, (freq.get(v) ?? 0) + 1))
-  const mode = [...freq.entries()].sort((a, b) => b[1] - a[1])[0][0]
+  const ranked = [...freq.entries()].sort((a, b) => b[1] - a[1])
+  const topCount = ranked[0][1]
+  const tied = ranked.filter(([, count]) => count === topCount).length > 1
+  const mode = topCount < 2 || tied ? null : ranked[0][0]
   return { count: values.length, sum, mean, median, mode, min: sorted[0], max: sorted.at(-1)!, variance, stdev: Math.sqrt(variance) }
+}
+
+export function tipBreakdown(bill: number, tipPercent: number, people: number) {
+  const tip = (bill * tipPercent) / 100
+  const total = bill + tip
+  const each = people ? total / people : total
+  return {
+    tip: Number(tip.toFixed(2)),
+    total: Number(total.toFixed(2)),
+    each: Number(each.toFixed(2)),
+  }
+}
+
+export function markdownToPlain(markdown: string) {
+  return markdown
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/__(.*?)__/g, '$1')
+    .replace(/\*(.*?)\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+}
+
+export function generatePassword(length: number, opts: { upper: boolean; lower: boolean; digits: boolean; symbols: boolean }, random: (n: number) => Uint8Array) {
+  const sets = [
+    opts.upper ? 'ABCDEFGHJKLMNPQRSTUVWXYZ' : '',
+    opts.lower ? 'abcdefghijkmnopqrstuvwxyz' : '',
+    opts.digits ? '23456789' : '',
+    opts.symbols ? '!@#$%' : '',
+  ].join('')
+  if (!sets) throw new Error('Choose at least one character set')
+  const size = Math.max(4, Math.min(128, Math.floor(length) || 16))
+  return [...random(size)].map((b) => sets[b % sets.length]).join('')
+}
+
+export function uniquePassphrase(words: string[], count: number, randomIndex: (max: number) => number) {
+  const pool = [...words]
+  const picked: string[] = []
+  while (picked.length < count && pool.length) {
+    const i = randomIndex(pool.length)
+    picked.push(pool.splice(i, 1)[0])
+  }
+  return picked.join('-')
 }
 
 export function loanPayment(principal: number, annualRate: number, years: number) {

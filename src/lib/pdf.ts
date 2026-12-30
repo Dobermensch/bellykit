@@ -84,9 +84,13 @@ export async function stripPdfMetadata(file: Blob) {
   doc.setAuthor('')
   doc.setSubject('')
   doc.setKeywords([])
-  doc.setProducer('Bellykit')
-  doc.setCreator('Bellykit')
+  doc.setProducer('')
+  doc.setCreator('')
   return savePdf(doc)
+}
+
+export async function compressPdf(file: Blob) {
+  return stripPdfMetadata(file)
 }
 
 export async function imagesToPdf(files: Blob[]) {
@@ -97,6 +101,30 @@ export async function imagesToPdf(files: Blob[]) {
     const image = isPng ? await doc.embedPng(bytes) : await doc.embedJpg(bytes)
     const page = doc.addPage([image.width, image.height])
     page.drawImage(image, { x: 0, y: 0, width: image.width, height: image.height })
+  }
+  return savePdf(doc)
+}
+
+export async function markdownToPdf(markdown: string) {
+  const doc = await PDFDocument.create()
+  const font = await doc.embedFont(StandardFonts.Helvetica)
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold)
+  const margin = 48
+  const pageWidth = 595
+  const pageHeight = 842
+  let page = doc.addPage([pageWidth, pageHeight])
+  let y = pageHeight - margin
+  for (const raw of markdown.replace(/\r/g, '').split('\n')) {
+    const heading = /^(#{1,6})\s+(.*)$/.exec(raw)
+    const text = (heading ? heading[2] : raw).replace(/\*\*(.*?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1')
+    const size = heading ? 18 : 12
+    const used = heading ? bold : font
+    if (y < margin + size) {
+      page = doc.addPage([pageWidth, pageHeight])
+      y = pageHeight - margin
+    }
+    if (text) page.drawText(text, { x: margin, y, size, font: used, color: rgb(0.1, 0.12, 0.12) })
+    y -= heading ? 26 : 16
   }
   return savePdf(doc)
 }
