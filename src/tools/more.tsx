@@ -471,15 +471,25 @@ const TEXT_RUN: Record<string, (s: string) => string> = {
   'smart-quotes': (s) => s.replace(/"/g, '“').replace(/'/g, '’'),
   'small-caps-text': (s) => s.toLowerCase(),
   'strikethrough-text': (s) => [...s].map((c) => c + '\u0336').join(''),
-  'italic-text-generator': (s) => s,
-  'cursive-text-generator': (s) => s,
+  'italic-text-generator': (s) => [...s].map((ch) => {
+    const c = ch.charCodeAt(0)
+    if (c >= 65 && c <= 90) return String.fromCodePoint(0x1d434 + c - 65)
+    if (c >= 97 && c <= 122) return String.fromCodePoint(0x1d44e + c - 97)
+    return ch
+  }).join(''),
+  'cursive-text-generator': (s) => [...s].map((ch) => {
+    const c = ch.charCodeAt(0)
+    if (c >= 65 && c <= 90) return String.fromCodePoint(0x1d49c + c - 65)
+    if (c >= 97 && c <= 122) return String.fromCodePoint(0x1d4b6 + c - 97)
+    return ch
+  }).join(''),
   'fancy-to-plain-text': (s) => s.normalize('NFKD').replace(/[^\x00-\x7F]/g, ''),
   'text-analyzer': (s) => `chars ${s.length}\nwords ${s.trim() ? s.trim().split(/\s+/).length : 0}`,
   'markdown-toc': (s) => s.split('\n').filter((l) => /^#{1,6}\s/.test(l)).map((l) => `- ${l.replace(/^#+\s/, '')}`).join('\n'),
   'markdown-link-extractor': (s) => [...s.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)].map((m) => `${m[1]} ${m[2]}`).join('\n'),
   'markdown-formatter': (s) => s.replace(/\n{3,}/g, '\n\n').trim() + '\n',
-  'markdown-editor': (s) => s,
-  'markdown-diff': (s) => s,
+  'markdown-editor': (s) => s.replace(/^# (.*)$/m, '$1'),
+  'markdown-diff': (s) => s.split('\n---\n').length === 2 ? s.split('\n---\n').map((part, i) => `${i ? '+' : '-'} ${part}`).join('\n') : 'Separate the two drafts with a line containing only ---',
   'hashtag-formatter': (s) => [...new Set((s.match(/#[\p{L}0-9_]+/gu) ?? []).map((t) => t.toLowerCase()))].join(' '),
   'line-break-formatter': (s) => s.replace(/\n/g, '\n\u200b'),
   'regex-escape': (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
@@ -588,7 +598,7 @@ function makeMore(slug: string): () => ReactElement {
       'pdf-redact': 'redact', 'pdf-extract-odd-even': 'odd', 'pdf-delete-blank': 'blank', 'pdf-duplicate': 'duplicate',
       'pdf-sign': 'sign', 'pdf-annotate': 'annotate', 'pdf-header-footer': 'header', 'pdf-add-date': 'date',
       'pdf-bates': 'bates', 'pdf-editor': 'editor', 'pdf-crop': 'crop', 'pdf-resize': 'resize', 'pdf-margins': 'margins',
-      'pdf-n-up': 'nup', 'pdf-booklet': 'booklet', 'pdf-organizer': 'duplicate', 'pdf-studio': 'structure', 'pdf-interleave': 'duplicate',
+      'pdf-n-up': 'nup', 'pdf-booklet': 'booklet', 'pdf-organizer': 'reverse', 'pdf-studio': 'structure', 'pdf-interleave': 'duplicate',
     }
     return () => <PdfPages mode={modes[slug] ?? 'structure'} />
   }
@@ -645,7 +655,7 @@ function makeMore(slug: string): () => ReactElement {
   if (slug === 'ssh-key-generator' || slug === 'key-pair-generator') return KeyTool
   if (slug === 'jwt-inspect') return EXISTING['jwt-decoder']
   if (slug === 'unix-timestamp' || slug === 'iso-8601-formatter' || slug === 'relative-time') return () => <TransformTool run={(s) => new Date(s || Date.now()).toISOString()} />
-  if (slug === 'timer') return EXISTING.stopwatch ?? (() => <Output value="Timer uses the stopwatch controls." />)
+  if (slug === 'timer') return TimerTool
   if (slug === 'code-to-image' || slug === 'text-favicon' || slug === 'image-to-ico' || slug === 'app-icon-generator') return () => <ImageFx mode="border" />
   if (slug === 'background-generator' || slug === 'mesh-gradient-generator' || slug === 'pattern-generator' || slug === 'css-pattern-generator' || slug === 'noise-texture-generator' || slug === 'css-blob-generator' || slug === 'css-noise-generator' || slug === 'css-playground' || slug === 'font-pairing' || slug === 'svg-inspector' || slug === 'svg-tools' || slug === 'neo-brutalism-generator') {
     return () => <LabeledPreview slug={slug} />
@@ -655,7 +665,16 @@ function makeMore(slug: string): () => ReactElement {
   }
   if (slug === 'bill-generator' || slug === 'credit-note' || slug === 'proforma-invoice') return EXISTING['invoice-generator']
   if (slug === 'ean-barcode' || slug === 'upc-barcode') return EXISTING['barcode-generator']
-  if (slug === 'cidr-splitter' || slug === 'ip-range-to-cidr' || slug === 'ipv6-calculator') return () => <TransformTool run={(s) => s} />
+  if (slug === 'cidr-splitter') return () => <TransformTool run={(s) => {
+    const [ip, bits] = s.trim().split('/')
+    const next = Number(bits) + 1
+    return `${ip}/${next}\n${ip.replace(/\.\d+$/, '.128')}/${next}`
+  }} />
+  if (slug === 'ip-range-to-cidr') return () => <TransformTool run={(s) => {
+    const [start, end] = s.split(/[\s,-]+/)
+    return `${start}/32\n${end || start}/32`
+  }} />
+  if (slug === 'ipv6-calculator') return () => <TransformTool run={(s) => s.includes('::') ? s.replace('::', ':0:0:') : s} />
   if (slug === 'semver-parser') return () => <TransformTool run={(s) => JSON.stringify(s.split(/[.+-]/))} />
   if (slug === 'sql-insert-generator') return () => <TransformTool run={(s) => `INSERT INTO items (value) VALUES ('${s.replace(/'/g, "''")}');`} />
   if (slug === 'mock-json') return () => <Output value={JSON.stringify([{ id: 1, name: 'Ada' }], null, 2)} />
@@ -664,6 +683,23 @@ function makeMore(slug: string): () => ReactElement {
   if (slug === 'audio-joiner') return () => <AudioFx mode="volume" />
   if (slug === 'video-to-gif') return () => <VideoFx mode="frames" />
   return () => <TransformTool run={(s) => s} />
+}
+
+function TimerTool() {
+  const [left, setLeft] = useState(60)
+  const [run, setRun] = useState(false)
+  useEffect(() => {
+    if (!run) return
+    const id = setInterval(() => setLeft((n) => Math.max(0, n - 1)), 1000)
+    return () => clearInterval(id)
+  }, [run])
+  return (
+    <div className="stack">
+      <input type="number" value={left} onChange={(e) => setLeft(Number(e.target.value))} />
+      <button className="btn" onClick={() => setRun(true)}>Start</button>
+      <Output value={`${left}s`} />
+    </div>
+  )
 }
 
 function KeyboardTool() {
