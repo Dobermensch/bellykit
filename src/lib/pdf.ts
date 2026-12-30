@@ -142,6 +142,68 @@ export async function markdownToPdf(markdown: string) {
   return savePdf(doc)
 }
 
+export async function htmlToPdf(html: string) {
+  const doc = await PDFDocument.create()
+  const font = await doc.embedFont(StandardFonts.Helvetica)
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold)
+  const parsed = new DOMParser().parseFromString(html, 'text/html')
+  const blocks: { text: string; size: number; heading: boolean }[] = []
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node.textContent?.replace(/\s+/g, ' ').trim()
+      if (text) blocks.push({ text, size: 12, heading: false })
+      return
+    }
+    if (!(node instanceof HTMLElement)) return
+    const tag = node.tagName.toLowerCase()
+    if (/^h[1-6]$/.test(tag)) {
+      blocks.push({ text: node.textContent?.trim() || '', size: tag === 'h1' ? 22 : 16, heading: true })
+      return
+    }
+    if (tag === 'p' || tag === 'li' || tag === 'div' || tag === 'section') {
+      const text = node.textContent?.replace(/\s+/g, ' ').trim()
+      if (text) blocks.push({ text, size: 12, heading: false })
+      return
+    }
+    node.childNodes.forEach(walk)
+  }
+  parsed.body.childNodes.forEach(walk)
+  let page = doc.addPage([595, 842])
+  let y = 790
+  for (const block of blocks) {
+    if (y < 56) {
+      page = doc.addPage([595, 842])
+      y = 790
+    }
+    page.drawText(block.text.slice(0, 90), { x: 48, y, size: block.size, font: block.heading ? bold : font })
+    y -= block.heading ? 28 : 18
+  }
+  return savePdf(doc)
+}
+
+export async function slidesToPdf(slides: string[]) {
+  const doc = await PDFDocument.create()
+  const font = await doc.embedFont(StandardFonts.Helvetica)
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold)
+  slides.forEach((text, i) => {
+    const page = doc.addPage([842, 595])
+    page.drawText(`Slide ${i + 1}`, { x: 48, y: 540, size: 22, font: bold })
+    const words = text.split(/\s+/).filter(Boolean)
+    let line = ''
+    let y = 500
+    for (const word of words) {
+      const next = line ? `${line} ${word}` : word
+      if (next.length > 90) {
+        page.drawText(line, { x: 48, y, size: 14, font })
+        y -= 20
+        line = word
+      } else line = next
+    }
+    if (line) page.drawText(line, { x: 48, y, size: 14, font })
+  })
+  return savePdf(doc)
+}
+
 export async function textToPdf(text: string, title = 'Document') {
   const doc = await PDFDocument.create()
   const font = await doc.embedFont(StandardFonts.Helvetica)

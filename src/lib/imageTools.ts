@@ -79,7 +79,8 @@ export function readJpegExif(bytes: Uint8Array) {
 export async function stripImageMetadata(file: Blob) {
   const img = await loadImage(file)
   const canvas = drawToCanvas(img, img.naturalWidth, img.naturalHeight)
-  return canvasToBlob(canvas, 'image/png')
+  const jpeg = file.type === 'image/jpeg' || /\.jpe?g$/i.test((file as File).name || '')
+  return canvasToBlob(canvas, jpeg ? 'image/jpeg' : 'image/png', 0.92)
 }
 
 export function applyNamedEffect(img: HTMLImageElement, mode: string, amount: number) {

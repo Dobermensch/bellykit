@@ -250,6 +250,7 @@ Object.defineProperty(navigator, 'mediaDevices', {
   },
 })
 
+Object.defineProperty(HTMLMediaElement.prototype, 'readyState', { configurable: true, get() { return 4 } })
 HTMLMediaElement.prototype.play = async () => {}
 HTMLMediaElement.prototype.pause = () => {}
 Object.defineProperty(HTMLMediaElement.prototype, 'duration', { configurable: true, get() { return 0.2 } })

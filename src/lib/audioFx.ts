@@ -47,9 +47,34 @@ export function resample(buffer: AudioBuffer, ratio: number) {
   return out
 }
 
+export function timeStretch(buffer: AudioBuffer, factor: number) {
+  const target = Math.max(1, Math.round(buffer.length * factor))
+  const out = new OfflineAudioContext(buffer.numberOfChannels, target, buffer.sampleRate).createBuffer(buffer.numberOfChannels, target, buffer.sampleRate)
+  const window = 1024
+  const hopOut = 256
+  const hopIn = Math.max(1, hopOut / factor)
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const src = channelData(buffer, ch)
+    const dest = out.getChannelData(ch)
+    const weight = new Float32Array(target)
+    let inPos = 0
+    for (let outPos = 0; outPos < target; outPos += hopOut) {
+      const start = Math.min(Math.max(0, src.length - 1), Math.round(inPos))
+      for (let i = 0; i < window && outPos + i < target && start + i < src.length; i++) {
+        const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / window)
+        dest[outPos + i] += src[start + i] * w
+        weight[outPos + i] += w
+      }
+      inPos += hopIn
+    }
+    for (let i = 0; i < target; i++) if (weight[i] > 0) dest[i] /= weight[i]
+  }
+  return out
+}
+
 export function changePitch(buffer: AudioBuffer, ratio: number) {
-  const shifted = resample(buffer, ratio)
-  return resample(shifted, shifted.length / buffer.length)
+  const stretched = timeStretch(buffer, ratio)
+  return resample(stretched, stretched.length / buffer.length)
 }
 
 export function normalizePeak(buffer: AudioBuffer, target = 0.95) {
@@ -68,11 +93,24 @@ export function normalizePeak(buffer: AudioBuffer, target = 0.95) {
   return out
 }
 
-export function removeSilence(buffer: AudioBuffer, threshold = 0.02) {
+export function removeSilence(buffer: AudioBuffer, threshold = 0.02, minSilence = 0.18) {
   const mono = mixToMono(buffer)
   const data = mono.getChannelData(0)
+  const minSamples = Math.max(1, Math.floor(buffer.sampleRate * minSilence))
+  const drop = new Uint8Array(buffer.length)
+  let start = -1
+  const close = (end: number) => {
+    if (start >= 0 && end - start >= minSamples) drop.fill(1, start, end)
+    start = -1
+  }
+  for (let i = 0; i < data.length; i++) {
+    if (Math.abs(data[i]) < threshold) {
+      if (start < 0) start = i
+    } else close(i)
+  }
+  close(data.length)
   const keep: number[] = []
-  for (let i = 0; i < data.length; i++) if (Math.abs(data[i]) >= threshold) keep.push(i)
+  for (let i = 0; i < buffer.length; i++) if (!drop[i]) keep.push(i)
   const length = Math.max(1, keep.length)
   const out = new OfflineAudioContext(buffer.numberOfChannels, length, buffer.sampleRate).createBuffer(buffer.numberOfChannels, length, buffer.sampleRate)
   for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
@@ -152,7 +190,7 @@ export function processAudio(buffer: AudioBuffer, mode: AudioMode) {
   if (mode === 'normalize' || mode === 'normalize-audio') return normalizePeak(buffer)
   if (mode === 'silence' || mode === 'remove-silence') return removeSilence(buffer)
   if (mode === 'speed') return resample(buffer, 1.25)
-  if (mode === 'tempo') return resample(buffer, 1.5)
+  if (mode === 'tempo') return timeStretch(buffer, 1 / 1.5)
   if (mode === 'pitch') return changePitch(buffer, 1.25)
   if (mode === 'volume' || mode === 'joiner' || mode === 'audio-joiner') return applyGain(buffer, mode === 'volume' ? 1.4 : 1)
   if (mode === 'fade') return fadeAudio(buffer)

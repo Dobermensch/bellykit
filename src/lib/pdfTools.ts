@@ -1,4 +1,6 @@
+import JSZip from 'jszip'
 import { PDFDocument, StandardFonts, rgb, degrees } from 'pdf-lib'
+import { canvasToBlob } from './image'
 import { loadPdf, renderPdfPages, savePdf } from './pdf'
 
 async function pdfjsDoc(file: Blob, password?: string) {
@@ -166,30 +168,45 @@ export async function flattenPdf(file: Blob) {
   return savePdf(doc)
 }
 
-export async function redactPdf(file: Blob, phrase: string) {
-  const doc = await loadPdf(file)
-  const pages = await pdfjsDoc(file)
-  const needle = phrase.trim()
-  for (let i = 0; i < doc.getPageCount(); i++) {
-    const page = doc.getPage(i)
-    const src = await pages.getPage(i + 1)
+async function rebuildPdf(file: Blob, password: string | undefined, redact?: string) {
+  const pdf = await pdfjsDoc(file, password)
+  const out = await PDFDocument.create()
+  const font = await out.embedFont(StandardFonts.Helvetica)
+  const needle = redact?.trim() ?? ''
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const src = await pdf.getPage(i)
+    const viewport = src.getViewport({ scale: 1.5 })
+    const canvas = document.createElement('canvas')
+    canvas.width = viewport.width
+    canvas.height = viewport.height
+    const ctx = canvas.getContext('2d')!
+    await src.render({ canvasContext: ctx, viewport, canvas }).promise
     const content = await src.getTextContent()
-    const viewport = src.getViewport({ scale: 1 })
+    const kept: { str: string; x: number; y: number; size: number }[] = []
     for (const item of content.items) {
-      if (!('str' in item) || !needle || !item.str.includes(needle)) continue
+      if (!('str' in item) || !item.str) continue
       const x = item.transform[4]
       const y = item.transform[5]
-      page.drawRectangle({
-        x,
-        y: y - 2,
-        width: Math.max(12, item.width),
-        height: Math.max(10, item.height || 12),
-        color: rgb(0, 0, 0),
-      })
+      const size = Math.max(8, item.height || 12)
+      if (needle && item.str.includes(needle)) {
+        ctx.fillStyle = '#000'
+        ctx.fillRect(x * 1.5, viewport.height - (y + size) * 1.5, Math.max(12, item.width) * 1.5, size * 1.5 + 4)
+        continue
+      }
+      kept.push({ str: item.str, x, y, size })
     }
-    if (!needle) page.drawRectangle({ x: 36, y: viewport.height - 64, width: 160, height: 18, color: rgb(0, 0, 0) })
+    const png = await out.embedPng(await (await canvasToBlob(canvas)).arrayBuffer())
+    const page = out.addPage([viewport.width / 1.5, viewport.height / 1.5])
+    page.drawImage(png, { x: 0, y: 0, width: page.getWidth(), height: page.getHeight() })
+    for (const item of kept) {
+      page.drawText(item.str.slice(0, 120), { x: item.x, y: item.y, size: item.size, font, opacity: 0 })
+    }
   }
-  return savePdf(doc)
+  return savePdf(out)
+}
+
+export async function redactPdf(file: Blob, phrase: string) {
+  return rebuildPdf(file, undefined, phrase || 'CONFIDENTIAL')
 }
 
 export async function unlockPdf(file: Blob, password: string) {
@@ -198,23 +215,10 @@ export async function unlockPdf(file: Blob, password: string) {
     const doc = await PDFDocument.load(bytes)
     return { blob: await savePdf(doc), note: 'PDF was not encrypted. Pages and text were copied unchanged.' }
   } catch {
-    const pdf = await pdfjsDoc(file, password)
-    const out = await PDFDocument.create()
-    const font = await out.embedFont(StandardFonts.Helvetica)
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i)
-      const viewport = page.getViewport({ scale: 1 })
-      const dest = out.addPage([viewport.width, viewport.height])
-      const content = await page.getTextContent()
-      let y = viewport.height - 48
-      for (const item of content.items) {
-        if (!('str' in item) || !item.str.trim()) continue
-        dest.drawText(item.str.slice(0, 90), { x: 36, y, size: 11, font })
-        y -= 14
-        if (y < 36) break
-      }
+    return {
+      blob: await rebuildPdf(file, password),
+      note: 'The PDF library cannot decrypt content streams, so the unlocked file keeps the page image and places the extracted text back in its original positions.',
     }
-    return { blob: await savePdf(out), note: 'Encrypted streams cannot be copied by the PDF library, so the unlocked file keeps the extracted text.' }
   }
 }
 
@@ -222,4 +226,19 @@ export function pdfTextToCsv(pages: string[]) {
   const rows = [['page', 'text']]
   pages.forEach((text, i) => rows.push([String(i + 1), text.replace(/\s+/g, ' ').trim()]))
   return rows.map((row) => row.map((cell) => `"${cell.replace(/"/g, '""')}"`).join(',')).join('\n')
+}
+
+export async function pdfTextToXlsx(pages: string[]) {
+  const zip = new JSZip()
+  const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const rows = pages.map((text, i) => {
+    const row = i + 2
+    return `<row r="${row}"><c r="A${row}" t="inlineStr"><is><t>${i + 1}</t></is></c><c r="B${row}" t="inlineStr"><is><t>${escape(text.replace(/\s+/g, ' ').trim())}</t></is></c></row>`
+  }).join('')
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>')
+  zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')
+  zip.file('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="PDF" sheetId="1" r:id="rId1"/></sheets></workbook>')
+  zip.file('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
+  zip.file('xl/worksheets/sheet1.xml', `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>page</t></is></c><c r="B1" t="inlineStr"><is><t>text</t></is></c></row>${rows}</sheetData></worksheet>`)
+  return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
 }

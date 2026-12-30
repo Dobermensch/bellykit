@@ -32,7 +32,7 @@ describe('real tool outputs', () => {
     const quiet = stereo()
     quiet.getChannelData(0).fill(0)
     quiet.getChannelData(1).fill(0)
-    expect(removeSilence(quiet).length).toBe(1)
+    expect(removeSilence(quiet).length).toBe(quiet.length)
     const wav = encodeWav(mono)
     expect(wav.type).toBe('audio/wav')
   })

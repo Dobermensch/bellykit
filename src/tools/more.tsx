@@ -6,7 +6,7 @@ import { decodeAudio, encodeWav } from '../lib/audio'
 import { concatAudio, processAudio, spectrogramCanvas } from '../lib/audioFx'
 import { extractGifFrames, gifFrameCount } from '../lib/gifFrames'
 import { applyNamedEffect, extractPalette, fitImage, pngToIco, readJpegExif, renderTextImage, stripImageMetadata } from '../lib/imageTools'
-import { bookletPdf, cropPdf, flattenPdf, inspectPdf, interleavePdfs, nUpPdf, pdfTextToCsv, redactPdf, stampPdfMode, unlockPdf } from '../lib/pdfTools'
+import { bookletPdf, cropPdf, flattenPdf, inspectPdf, interleavePdfs, nUpPdf, pdfTextToXlsx, redactPdf, stampPdfMode, unlockPdf } from '../lib/pdfTools'
 import { captureVideoFrames, recordProcessedVideo, videoToGif } from '../lib/videoTools'
 import { canvasToBlob as canvasBlob } from '../lib/image'
 import { detectFile } from '../lib/detect'
@@ -14,9 +14,10 @@ import { pemWrap } from '../lib/crypto'
 import { lineDiff } from '../lib/logic'
 import { randomBytes, toBase64 } from '../lib/crypto'
 import { csvToObjects, objectsToCsv, parseCsv, toCsv } from '../lib/csv'
-import { downloadBlob, downloadText } from '../lib/download'
+import { downloadBlob } from '../lib/download'
 import { canvasToBlob, drawToCanvas, loadImage, processPixels } from '../lib/image'
-import { extractPages, loadPdf, renderPdfPages, savePdf, textToPdf } from '../lib/pdf'
+import { extractPages, htmlToPdf, loadPdf, renderPdfPages, savePdf, slidesToPdf, textToPdf } from '../lib/pdf'
+import { generateOpenSshKey } from '../lib/ssh'
 import { ALIASES, MORE_TOOLS } from '../moreCatalog'
 import { FILE_COMPONENTS } from './files'
 import { IMAGE_COMPONENTS } from './images'
@@ -148,16 +149,39 @@ function MultiImage({ mode }: { mode: string }) {
           downloadBlob(await zipSplit.generateAsync({ type: 'blob' }), 'split.zip')
           return
         }
-        if (mode === 'sheet' || mode === 'sprite') {
+        if (mode === 'sheet') {
           const cols = Math.ceil(Math.sqrt(imgs.length))
           const cellW = Math.max(...imgs.map((im) => im.naturalWidth))
-          const cellH = Math.max(...imgs.map((im) => im.naturalHeight))
+          const cellH = Math.max(...imgs.map((im) => im.naturalHeight)) + 18
           const canvas = document.createElement('canvas')
           canvas.width = cols * cellW
           canvas.height = Math.ceil(imgs.length / cols) * cellH
           const ctx = canvas.getContext('2d')!
-          imgs.forEach((im, i) => ctx.drawImage(im, (i % cols) * cellW, Math.floor(i / cols) * cellH))
-          downloadBlob(await canvasToBlob(canvas), `${mode}.png`)
+          ctx.fillStyle = '#f4f7f6'
+          ctx.fillRect(0, 0, canvas.width, canvas.height)
+          ctx.fillStyle = '#102426'
+          ctx.font = '12px sans-serif'
+          imgs.forEach((im, i) => {
+            const x = (i % cols) * cellW
+            const y = Math.floor(i / cols) * cellH
+            ctx.drawImage(im, x, y)
+            ctx.fillText(`Image ${i + 1}`, x + 4, y + im.naturalHeight + 14)
+          })
+          downloadBlob(await canvasToBlob(canvas), 'contact-sheet.png')
+          return
+        }
+        if (mode === 'sprite') {
+          const canvas = document.createElement('canvas')
+          canvas.width = imgs.reduce((sum, im) => sum + im.naturalWidth + 2, 0)
+          canvas.height = Math.max(...imgs.map((im) => im.naturalHeight))
+          const ctx = canvas.getContext('2d')!
+          let x = 0
+          imgs.forEach((im) => { ctx.drawImage(im, x, 0); x += im.naturalWidth + 2 })
+          downloadBlob(await canvasToBlob(canvas), 'sprite-sheet.png')
+          return
+        }
+        if (mode === 'batch') {
+          downloadBlob(await zip.generateAsync({ type: 'blob' }), 'batch-images.zip')
           return
         }
         if (mode === 'compare' && imgs.length >= 2) {
@@ -273,7 +297,7 @@ function PdfPages({ mode }: { mode: string }) {
             const joined = pages.map((p) => p.text).join('\n\n')
             if (mode === 'words') setOut(`Words: ${joined.trim().split(/\s+/).filter(Boolean).length}`)
             else if (mode === 'html') setOut(pages.map((p, i) => `<section><h2>Page ${i + 1}</h2><p>${p.text}</p></section>`).join('\n'))
-            else if (mode === 'excel') downloadText(pdfTextToCsv(pages.map((p) => p.text)), 'pdf.csv', 'text/csv')
+            else if (mode === 'excel') downloadBlob(await pdfTextToXlsx(pages.map((p) => p.text)), 'pdf.xlsx')
             else setOut(joined)
             return
           }
@@ -401,7 +425,7 @@ function VideoFx({ mode }: { mode: string }) {
           return
         }
         if (mode === 'gif' || mode === 'to-gif' || mode === 'maker-media' || mode === 'frames') {
-          downloadBlob(await videoToGif(video), `${mode}.gif`)
+          downloadBlob(await videoToGif(video, mode === 'maker-media' ? 8 : 6, mode === 'maker-media' ? 8 : 12), `${mode}.gif`)
           return
         }
         try {
@@ -466,7 +490,7 @@ function PptxPdf() {
           const xml = await zip.file(name)!.async('string')
           texts.push(xml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim())
         }
-        downloadBlob(await textToPdf(texts.map((text, i) => `Slide ${i + 1}\n${text}`).join('\n\n'), file.name), 'slides.pdf')
+        downloadBlob(await slidesToPdf(texts), 'slides.pdf')
       }}>Convert slide text to PDF</button>
     </div>
   )
@@ -603,7 +627,7 @@ const TEXT_RUN: Record<string, (s: string) => string> = {
     const url = (s.match(/https?:\/\/[^\s'"]+/) ?? ['https://example.com'])[0]
     const method = (s.match(/-X\s+([A-Z]+)/)?.[1] || (/\s-d\s|\s--data\s/.test(s) ? 'POST' : 'GET'))
     const headers = [...s.matchAll(/-H\s+['"]([^'"]+)['"]/g)].map((m) => m[1])
-    const body = s.match(/(?:-d|--data)\s+['"]([^'"]*)['"]/)?.[1]
+    const body = s.match(/(?:-d|--data(?:-raw|-binary)?)\s+(?:'([^']*)'|"((?:\\.|[^"\\])*)"|(\S+))/)?.slice(1).find((part) => part != null)
     return `await fetch(${JSON.stringify(url)}, ${JSON.stringify({ method, headers, body }, null, 2)})`
   },
   'fetch-generator': (s) => `await fetch(${JSON.stringify(s.trim() || 'https://example.com')})`,
@@ -701,7 +725,7 @@ function makeMore(slug: string): () => ReactElement {
   if (['bmp-to-png', 'gif-to-png', 'avif-to-png'].includes(slug)) return () => <ConvertImage to="png" />
   if (slug === 'avif-to-jpg') return () => <ConvertImage to="jpg" />
   if (['batch-images', 'batch-compress', 'batch-crop', 'batch-rotate', 'image-compare', 'image-split', 'contact-sheet', 'screenshot-stitch-vertical', 'screenshot-stitch-horizontal', 'sprite-sheet-generator'].includes(slug)) {
-    const mode = slug.includes('rotate') ? 'rotate' : slug.includes('crop') ? 'crop' : slug.includes('compress') ? 'compress' : slug.includes('compare') ? 'compare' : slug.includes('split') ? 'split' : slug.includes('vertical') ? 'stitch-v' : slug.includes('horizontal') ? 'stitch-h' : slug.includes('sprite') ? 'sprite' : 'sheet'
+    const mode = slug === 'batch-images' ? 'batch' : slug.includes('rotate') ? 'rotate' : slug.includes('crop') ? 'crop' : slug.includes('compress') ? 'compress' : slug.includes('compare') ? 'compare' : slug.includes('split') ? 'split' : slug.includes('vertical') ? 'stitch-v' : slug.includes('horizontal') ? 'stitch-h' : slug.includes('sprite') ? 'sprite' : 'sheet'
     return () => <MultiImage mode={mode} />
   }
   if (slug === 'gif-frames') return GifFrames
@@ -756,7 +780,8 @@ function makeMore(slug: string): () => ReactElement {
   if (slug === 'folder-inspector') return FolderInspect
   if (slug === 'zip-browser') return EXISTING['zip-extract'] ?? FileMeta
   if (slug === 'dxf-to-pdf') return DxfPdf
-  if (slug === 'ssh-key-generator' || slug === 'key-pair-generator') return KeyTool
+  if (slug === 'ssh-key-generator') return () => <KeyTool format="openssh" />
+  if (slug === 'key-pair-generator') return () => <KeyTool format="pem" />
   if (slug === 'jwt-inspect') return EXISTING['jwt-decoder']
   if (slug === 'relative-time') return () => <TransformTool run={(s) => relativeTime(s)} />
   if (slug === 'unix-timestamp' || slug === 'iso-8601-formatter') return () => <TransformTool run={(s) => {
@@ -904,11 +929,16 @@ function DxfPdf() {
   )
 }
 
-function KeyTool() {
+function KeyTool({ format = 'pem' }: { format?: 'pem' | 'openssh' }) {
   const [out, setOut] = useState('')
   return (
     <div className="stack">
       <button className="btn" onClick={async () => {
+        if (format === 'openssh') {
+          const key = await generateOpenSshKey()
+          setOut(`${key.publicKey}\n\n${key.privateKey}`)
+          return
+        }
         const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])
         const pub = await crypto.subtle.exportKey('spki', pair.publicKey)
         const priv = await crypto.subtle.exportKey('pkcs8', pair.privateKey)
@@ -1030,15 +1060,87 @@ function svgInfo(svg: string) {
 
 function paintDesign(canvas: HTMLCanvasElement, slug: string, color: string) {
   const ctx = canvas.getContext('2d')!
+  if (slug === 'mesh-gradient-generator') {
+    ctx.fillStyle = '#102426'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    for (const [x, y, fill] of [[120, 80, color], [480, 90, '#e07a3d'], [300, 260, '#7ec8c4']] as const) {
+      const glow = ctx.createRadialGradient(x, y, 10, x, y, 180)
+      glow.addColorStop(0, fill)
+      glow.addColorStop(1, 'transparent')
+      ctx.fillStyle = glow
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+    }
+    return
+  }
+  if (slug.includes('pattern')) {
+    ctx.fillStyle = color
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.strokeStyle = '#e07a3d'
+    ctx.lineWidth = 8
+    for (let x = -canvas.height; x < canvas.width; x += 28) {
+      ctx.beginPath()
+      ctx.moveTo(x, 0)
+      ctx.lineTo(x + canvas.height, canvas.height)
+      ctx.stroke()
+    }
+    return
+  }
+  if (slug === 'css-blob-generator') {
+    ctx.fillStyle = '#f4f7f6'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.fillStyle = color
+    ctx.beginPath()
+    ctx.ellipse(320, 180, 180, 120, 0.4, 0, Math.PI * 2)
+    ctx.fill()
+    return
+  }
+  if (slug === 'css-playground') {
+    ctx.fillStyle = '#eef3f2'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.fillStyle = color
+    ctx.fillRect(80, 70, 480, 220)
+    ctx.fillStyle = '#fff'
+    ctx.font = '28px sans-serif'
+    ctx.fillText('Playground card', 120, 190)
+    return
+  }
+  if (slug === 'font-pairing') {
+    ctx.fillStyle = '#f4f7f6'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.fillStyle = color
+    ctx.font = '48px serif'
+    ctx.fillText('Fraunces heading', 48, 140)
+    ctx.fillStyle = '#102426'
+    ctx.font = '24px sans-serif'
+    ctx.fillText('Outfit body text for the pairing.', 48, 200)
+    return
+  }
+  if (slug === 'neo-brutalism-generator') {
+    ctx.fillStyle = '#f4f7f6'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.fillStyle = '#102426'
+    ctx.fillRect(78, 78, 300, 160)
+    ctx.fillStyle = color
+    ctx.fillRect(64, 64, 300, 160)
+    ctx.strokeStyle = '#102426'
+    ctx.lineWidth = 4
+    ctx.strokeRect(64, 64, 300, 160)
+    return
+  }
+  if (slug.includes('noise')) {
+    ctx.fillStyle = color
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    for (let i = 0; i < 1800; i++) {
+      ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.25)' : 'rgba(0,0,0,0.18)'
+      ctx.fillRect((i * 47) % canvas.width, (i * 91) % canvas.height, 2, 2)
+    }
+    return
+  }
   const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height)
   gradient.addColorStop(0, color)
   gradient.addColorStop(1, '#e07a3d')
-  ctx.fillStyle = slug.includes('pattern') ? color : gradient
+  ctx.fillStyle = gradient
   ctx.fillRect(0, 0, canvas.width, canvas.height)
-  if (slug.includes('pattern') || slug.includes('noise')) {
-    ctx.fillStyle = '#e07a3d'
-    for (let y = 0; y < canvas.height; y += 24) for (let x = (y / 24) % 2 ? 12 : 0; x < canvas.width; x += 24) ctx.fillRect(x, y, 12, 12)
-  }
 }
 
 function drawDxf(text: string) {
@@ -1084,8 +1186,7 @@ function HtmlPdf() {
     <div className="stack">
       <textarea value={html} onChange={(e) => setHtml(e.target.value)} />
       <button className="btn" onClick={async () => {
-        const text = html.replace(/<h1[^>]*>/gi, '# ').replace(/<\/h1>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/\s+\n/g, '\n').trim()
-        downloadBlob(await textToPdf(text, 'HTML'), 'page.pdf')
+        downloadBlob(await htmlToPdf(html), 'page.pdf')
       }}>Export PDF</button>
     </div>
   )
@@ -1132,7 +1233,11 @@ function RemoveMeta() {
   return (
     <div className="stack">
       <FilePick accept="image/*" file={file} onFile={setFile} />
-      <button className="btn" onClick={async () => file && downloadBlob(await stripImageMetadata(file), 'stripped.png')}>Remove metadata</button>
+      <button className="btn" onClick={async () => {
+        if (!file) return
+        const jpeg = file.type === 'image/jpeg' || /\.jpe?g$/i.test(file.name)
+        downloadBlob(await stripImageMetadata(file), jpeg ? 'stripped.jpg' : 'stripped.png')
+      }}>Remove metadata</button>
     </div>
   )
 }
@@ -1204,16 +1309,27 @@ function FolderInspect() {
 
 function InvoiceDoc({ title }: { title: string }) {
   const [party, setParty] = useState('Client Co.')
+  const [item, setItem] = useState('Design sprint')
+  const [qty, setQty] = useState(2)
+  const [price, setPrice] = useState(150)
   return (
     <div className="stack">
       <div className="muted">{title}</div>
       <input value={party} onChange={(e) => setParty(e.target.value)} />
+      <input value={item} onChange={(e) => setItem(e.target.value)} />
+      <input type="number" value={qty} onChange={(e) => setQty(Number(e.target.value))} />
+      <input type="number" value={price} onChange={(e) => setPrice(Number(e.target.value))} />
       <button className="btn" onClick={async () => {
         const doc = await PDFDocument.create()
         const page = doc.addPage([595, 842])
-        const font = await doc.embedFont(StandardFonts.HelveticaBold)
-        page.drawText(title, { x: 48, y: 780, size: 22, font })
-        page.drawText(party, { x: 48, y: 750, size: 12, font })
+        const font = await doc.embedFont(StandardFonts.Helvetica)
+        const bold = await doc.embedFont(StandardFonts.HelveticaBold)
+        const amount = qty * price
+        page.drawText(title, { x: 48, y: 780, size: 22, font: bold })
+        page.drawText(`Date ${new Date().toISOString().slice(0, 10)}`, { x: 48, y: 752, size: 12, font })
+        page.drawText(party, { x: 48, y: 732, size: 12, font })
+        page.drawText(`${item}  x${qty}  ${amount.toFixed(2)}`, { x: 48, y: 690, size: 12, font })
+        page.drawText(`${title === 'Credit Note' ? 'Credit' : 'Total'} ${amount.toFixed(2)}`, { x: 48, y: 650, size: 14, font: bold })
         downloadBlob(await savePdf(doc), `${title.toLowerCase().replace(/\s+/g, '-')}.pdf`)
       }}>Export PDF</button>
     </div>
@@ -1269,7 +1385,10 @@ function TextFavicon() {
   return (
     <div className="stack">
       <input value={text} onChange={(e) => setText(e.target.value)} />
-      <button className="btn" onClick={async () => downloadBlob(await canvasToBlob(await renderTextImage(text.slice(0, 2), 64, 64, '#e07a3d')), 'favicon.png')}>Export favicon</button>
+      <button className="btn" onClick={async () => {
+        const png = await canvasToBlob(await renderTextImage(text.slice(0, 2), 64, 64, '#e07a3d'))
+        downloadBlob(pngToIco(await png.arrayBuffer(), 64, 64), 'favicon.ico')
+      }}>Export favicon</button>
     </div>
   )
 }
@@ -1409,10 +1528,22 @@ function processPixelsSafe(img: HTMLImageElement) {
   const canvas = drawToCanvas(img, img.naturalWidth, img.naturalHeight)
   const ctx = canvas.getContext('2d')!
   const image = ctx.getImageData(0, 0, canvas.width, canvas.height)
-  for (let i = 0; i < image.data.length; i += 4) {
-    const dark = image.data[i] + image.data[i + 1] + image.data[i + 2] < 420
-    image.data[i + 3] = dark ? 255 : 0
-    if (dark) image.data[i] = image.data[i + 1] = image.data[i + 2] = 16
+  const gray = new Float32Array(canvas.width * canvas.height)
+  for (let i = 0, p = 0; i < image.data.length; i += 4, p++) gray[p] = (image.data[i] + image.data[i + 1] + image.data[i + 2]) / 3
+  for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) {
+    const p = y * canvas.width + x
+    let sum = 0
+    let count = 0
+    for (let oy = -2; oy <= 2; oy++) for (let ox = -2; ox <= 2; ox++) {
+      const xx = Math.min(canvas.width - 1, Math.max(0, x + ox))
+      const yy = Math.min(canvas.height - 1, Math.max(0, y + oy))
+      sum += gray[yy * canvas.width + xx]
+      count++
+    }
+    const ink = gray[p] < 140 && sum / count > gray[p] + 18
+    const i = p * 4
+    image.data[i + 3] = ink ? 255 : 0
+    if (ink) image.data[i] = image.data[i + 1] = image.data[i + 2] = 16
   }
   ctx.putImageData(image, 0, 0)
   return canvas

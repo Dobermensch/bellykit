@@ -58,20 +58,22 @@ function lzwEncode(data: Uint8Array, minCodeSize: number) {
   for (let i = 1; i < data.length; i++) {
     const k = String.fromCharCode(data[i])
     const wk = w + k
-    if (dict.has(wk)) w = wk
-    else {
-      write(dict.get(w)!)
-      dict.set(wk, next++)
-      if (next === 1 << codeSize && codeSize < 12) codeSize++
-      if (next === 4096) {
-        write(clear)
-        reset()
-        next = end + 1
-      }
-      w = k
+    if (dict.has(wk)) {
+      w = wk
+      continue
     }
+    write(dict.get(w)!)
+    if (next < 4096) {
+      dict.set(wk, next++)
+      if (next > (1 << codeSize) && codeSize < 12) codeSize++
+    } else {
+      write(clear)
+      reset()
+      next = end + 1
+    }
+    w = k
   }
-  write(dict.get(w)!)
+  write(dict.get(w) ?? clear)
   write(end)
   if (bits) out.push(buf & 255)
   return out
