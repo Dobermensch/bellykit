@@ -40,9 +40,9 @@ export async function detectFile(file: File): Promise<{ kind: DetectedKind; labe
     const trimmed = text.trim()
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) return { kind: 'json', label: 'JSON-like text', mime: 'application/json' }
     if (trimmed.includes(',') && trimmed.includes('\n')) return { kind: 'csv', label: 'Delimited text', mime: 'text/csv' }
-    return { kind: 'text', label: 'Text file', mime: mime || 'text/plain' }
+    return { kind: 'text', label: 'Text file', mime }
   }
-  return { kind: 'unknown', label: mime || 'Unknown file', mime }
+  return { kind: 'unknown', label: mime, mime }
 }
 
 export const KIND_TOOLS: Record<DetectedKind, string[]> = {

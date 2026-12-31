@@ -602,7 +602,7 @@ const TEXT_RUN: Record<string, (s: string) => string> = {
   'smart-quotes': (s) => s.replace(/(^|[\s([{])"/g, '$1“').replace(/"/g, '”').replace(/(^|[\s([{])'/g, '$1‘').replace(/'/g, '’'),
   'small-caps-text': (s) => s.toLowerCase().replace(/[a-z]/g, (ch) => {
     const map: Record<string, string> = { a: 'ᴀ', b: 'ʙ', c: 'ᴄ', d: 'ᴅ', e: 'ᴇ', f: 'ꜰ', g: 'ɢ', h: 'ʜ', i: 'ɪ', j: 'ᴊ', k: 'ᴋ', l: 'ʟ', m: 'ᴍ', n: 'ɴ', o: 'ᴏ', p: 'ᴘ', q: 'ǫ', r: 'ʀ', s: 'ꜱ', t: 'ᴛ', u: 'ᴜ', v: 'ᴠ', w: 'ᴡ', x: 'x', y: 'ʏ', z: 'ᴢ' }
-    return map[ch] ?? ch
+    return map[ch]
   }),
   'strikethrough-text': (s) => [...s].map((c) => c + '\u0336').join(''),
   'italic-text-generator': (s) => [...s].map((ch) => {
@@ -714,7 +714,6 @@ const CALCS: Record<string, { fields: [string, string, number][]; compute: (v: R
   'electricity-cost-calculator': { fields: [['w', 'Watts', 100], ['h', 'Hours', 5], ['r', 'Rate', 0.2]], compute: (v) => ((v.w / 1000) * v.h * v.r).toFixed(2) },
   'calorie-calculator': { fields: [['w', 'kg', 70], ['h', 'cm', 175], ['a', 'Age', 30]], compute: (v) => String(Math.round(10 * v.w + 6.25 * v.h - 5 * v.a + 5)) },
   'pace-calculator': { fields: [['d', 'km', 5], ['m', 'Minutes', 25]], compute: (v) => `${(v.m / v.d).toFixed(2)} min/km` },
-  'bmi-calculator': { fields: [['w', 'kg', 70], ['h', 'cm', 175]], compute: (v) => (v.w / (v.h / 100) ** 2).toFixed(1) },
   'commission-calculator': { fields: [['p', 'Price', 200], ['r', 'Rate', 5]], compute: (v) => ((v.p * v.r) / 100).toFixed(2) },
   'conversion-rate': { fields: [['c', 'Conversions', 20], ['n', 'Clicks', 400]], compute: (v) => `${((v.c / v.n) * 100).toFixed(2)}%` },
   'ctr-calculator': { fields: [['c', 'Clicks', 40], ['i', 'Impressions', 2000]], compute: (v) => `${((v.c / v.i) * 100).toFixed(2)}%` },
@@ -828,7 +827,7 @@ function makeMore(slug: string): () => ReactElement {
   if (slug === 'file-size-analyzer') return FileSizes
   if (slug === 'file-type-detector') return FileTypes
   if (slug === 'folder-inspector') return FolderInspect
-  if (slug === 'zip-browser') return EXISTING['zip-extract'] ?? FileMeta
+  if (slug === 'zip-browser') return EXISTING['zip-extract']!
   if (slug === 'dxf-to-pdf') return DxfPdf
   if (slug === 'ssh-key-generator') return () => <KeyTool format="openssh" />
   if (slug === 'key-pair-generator') return () => <KeyTool format="pem" />
@@ -866,8 +865,6 @@ function makeMore(slug: string): () => ReactElement {
   if (slug === 'sql-insert-generator') return () => <TransformTool run={(s) => `INSERT INTO items (value) VALUES ('${s.replace(/'/g, "''")}');`} />
   if (slug === 'mock-json') return () => <Output value={JSON.stringify([{ id: 1, name: 'Ada' }], null, 2)} />
   if (slug === 'dtmf-generator') return DtmfTool
-  if (slug === 'audio-joiner') return () => <AudioFx mode="joiner" />
-  if (slug === 'video-to-gif') return () => <VideoFx mode="to-gif" />
   if (slug === 'signature-extractor') return SignatureExtract
   if (slug === 'text-diff') return TextDiff
   if (slug === 'markdown-editor') return MarkdownEditor
@@ -949,16 +946,6 @@ function describeFont(bytes: Uint8Array, name: string, family: string, status: s
     if (tag === 'maxp' && tableOffset + 6 <= bytes.length) glyphs = String(view.getUint16(tableOffset + 4))
   }
   return `${name}\nfamily ${family}\nstatus ${status}\ntables ${tables}\nglyphs ${glyphs}`
-}
-
-function FileMeta() {
-  const [files, setFiles] = useState<File[]>([])
-  return (
-    <div className="stack">
-      <FilePick multiple files={files} onFiles={setFiles} />
-      <Output value={files.map((f) => `${f.name} ${f.size} ${f.type || 'unknown'}`).join('\n')} />
-    </div>
-  )
 }
 
 function DxfPdf() {
