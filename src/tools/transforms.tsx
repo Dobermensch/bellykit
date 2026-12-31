@@ -573,7 +573,7 @@ const simple: Record<string, () => ReactElement> = {
     if (!b.includes('=>')) throw new Error('Use find => replace')
     const [find, replace] = b.split('=>').map((x) => x.trim())
     if (!find) throw new Error('Enter the text to find')
-    return a.split(find).join(replace ?? '')
+    return a.split(find).join(replace)
   }} />,
   'remove-duplicate-lines': () => <TransformTool run={uniqueLines} />,
   'sort-lines': () => <TransformTool run={(s) => sortLines(s)} />,

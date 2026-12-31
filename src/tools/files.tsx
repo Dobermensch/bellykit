@@ -242,8 +242,8 @@ function DxfViewer() {
           const maxX = Math.max(...xs, 1)
           const minY = Math.min(...ys, 0)
           const maxY = Math.max(...ys, 1)
-          const sx = (canvas.width - 40) / (maxX - minX || 1)
-          const sy = (canvas.height - 40) / (maxY - minY || 1)
+          const sx = (canvas.width - 40) / (maxX - minX)
+          const sy = (canvas.height - 40) / (maxY - minY)
           const s = Math.min(sx, sy)
           const X = (x: number) => 20 + (x - minX) * s
           const Y = (y: number) => canvas.height - 20 - (y - minY) * s

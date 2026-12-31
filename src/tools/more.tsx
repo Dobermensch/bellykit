@@ -14,7 +14,7 @@ import { detectFile } from '../lib/detect'
 import { pemWrap } from '../lib/crypto'
 import { lineDiff } from '../lib/logic'
 import { randomBytes, toBase64 } from '../lib/crypto'
-import { csvToObjects, objectsToCsv, parseCsv, toCsv } from '../lib/csv'
+import { parseCsv, toCsv } from '../lib/csv'
 import { downloadBlob } from '../lib/download'
 import { canvasToBlob, drawToCanvas, loadImage, processPixels } from '../lib/image'
 import { extractPages, htmlToPdf, loadPdf, renderPdfPages, savePdf, slidesToPdf, textToPdf } from '../lib/pdf'
@@ -761,7 +761,7 @@ function makeMore(slug: string): () => ReactElement {
       'pdf-bates': 'bates', 'pdf-editor': 'editor', 'pdf-crop': 'crop', 'pdf-resize': 'resize', 'pdf-margins': 'margins',
       'pdf-n-up': 'nup', 'pdf-booklet': 'booklet', 'pdf-organizer': 'reverse', 'pdf-studio': 'studio', 'pdf-interleave': 'interleave',
     }
-    return () => <PdfPages mode={modes[slug] ?? 'structure'} />
+    return () => <PdfPages mode={modes[slug]} />
   }
   if (slug.startsWith('audio-') || ['normalize-audio', 'remove-silence', 'stereo-to-mono', 'extract-audio', 'audio-converter'].includes(slug)) {
     const mode = slug === 'normalize-audio' ? 'normalize' : slug === 'remove-silence' ? 'silence' : slug === 'stereo-to-mono' ? 'mono' : slug === 'extract-audio' ? 'extract' : slug === 'audio-converter' ? 'converter' : slug === 'audio-joiner' ? 'joiner' : slug.replace('audio-', '')
@@ -794,8 +794,7 @@ function makeMore(slug: string): () => ReactElement {
       if (slug === 'csv-chart') return rows.slice(1).map((r) => `${r[0]} ${'#'.repeat(Math.min(20, Number(r[1]) || 1))}`).join('\n')
       if (slug === 'csv-split-column') return toCsv(rows.map((r) => r.flatMap((c) => c.split(' '))))
       if (slug === 'csv-merge-columns') return toCsv(rows.map((r) => [r.join(' ')]))
-      if (slug === 'mock-csv') return 'name,role,city\nAda Lovelace,engineer,London\nLin Chen,designer,Taipei'
-      return objectsToCsv(csvToObjects(toCsv(rows)))
+      return 'name,role,city\nAda Lovelace,engineer,London\nLin Chen,designer,Taipei'
     }} />
   }
   if (slug === 'remove-background') return () => <ImageFx mode="removebg" />
@@ -803,7 +802,7 @@ function makeMore(slug: string): () => ReactElement {
     if (['image-viewer', 'image-metadata', 'image-optimizer', 'image-palette', 'image-redact', 'image-transform', 'image-to-ico', 'image-effects', 'image-filters', 'exif-viewer', 'remove-metadata', 'add-text-to-image', 'code-to-image', 'social-image-maker', 'social-image-resizer', 'instagram-story-image', 'x-post-image', 'linkedin-post-image', 'youtube-banner-image'].includes(slug)) {
       // dedicated tools are routed above
     } else {
-      const mode = slug.includes('border') ? 'border' : slug.includes('threshold') ? 'threshold' : slug.includes('poster') ? 'posterize' : slug.includes('gamma') ? 'gamma' : slug.includes('hue') ? 'hue' : slug.includes('solar') ? 'solarize' : slug.includes('vignette') ? 'vignette' : slug.includes('grain') ? 'grain' : slug.includes('colorize') ? 'colorize' : slug.includes('green') ? 'green' : slug.includes('edge') ? 'edge' : slug.includes('emboss') ? 'emboss' : slug.includes('sketch') ? 'sketch' : slug.includes('sharp') ? 'sharpen' : slug.includes('pixel-art') ? 'pixelart' : slug.includes('pixel') ? 'pixel' : slug.includes('half') ? 'halftone' : slug.includes('blind') ? 'blind' : slug.includes('duo') ? 'duotone' : 'viewer'
+      const mode = slug.includes('border') ? 'border' : slug.includes('threshold') ? 'threshold' : slug.includes('poster') ? 'posterize' : slug.includes('gamma') ? 'gamma' : slug.includes('hue') ? 'hue' : slug.includes('solar') ? 'solarize' : slug.includes('vignette') ? 'vignette' : slug.includes('grain') ? 'grain' : slug.includes('colorize') ? 'colorize' : slug.includes('green') ? 'green' : slug.includes('edge') ? 'edge' : slug.includes('emboss') ? 'emboss' : slug.includes('sketch') ? 'sketch' : slug.includes('sharp') ? 'sharpen' : slug.includes('pixel-art') ? 'pixelart' : slug.includes('half') ? 'halftone' : slug.includes('blind') ? 'blind' : 'duotone'
       return () => <ImageFx mode={mode} />
     }
   }
@@ -875,8 +874,7 @@ function makeMore(slug: string): () => ReactElement {
   if (slug === 'image-optimizer') return ImageOptimize
   if (slug === 'image-viewer') return ImageViewer
   if (slug === 'image-transform') return ImageTransform
-  if (slug === 'image-effects' || slug === 'image-filters') return () => <ImageFx mode={slug === 'image-filters' ? 'posterize' : 'vignette'} />
-  return () => <TransformTool run={(s) => s} />
+  return () => <ImageFx mode={slug === 'image-filters' ? 'posterize' : 'vignette'} />
 }
 
 function TimerTool() {
