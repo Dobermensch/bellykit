@@ -1,7 +1,7 @@
 import JSZip from 'jszip'
 import { PDFArray, PDFDocument, PDFName, PDFRawStream, StandardFonts, rgb, degrees } from 'pdf-lib'
-import { canvasToBlob } from './image'
 import { loadPdf, renderPdfPages, savePdf } from './pdf'
+import { decryptPdf } from './pdfCrypt'
 
 async function pdfjsDoc(file: Blob, password?: string) {
   const pdfjs = await import('pdfjs-dist')
@@ -168,43 +168,6 @@ export async function flattenPdf(file: Blob) {
   return savePdf(doc)
 }
 
-async function rebuildPdf(file: Blob, password: string | undefined, redact?: string) {
-  const pdf = await pdfjsDoc(file, password)
-  const out = await PDFDocument.create()
-  const font = await out.embedFont(StandardFonts.Helvetica)
-  const needle = redact?.trim() ?? ''
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const src = await pdf.getPage(i)
-    const viewport = src.getViewport({ scale: 1.5 })
-    const canvas = document.createElement('canvas')
-    canvas.width = viewport.width
-    canvas.height = viewport.height
-    const ctx = canvas.getContext('2d')!
-    await src.render({ canvasContext: ctx, viewport, canvas }).promise
-    const content = await src.getTextContent()
-    const kept: { str: string; x: number; y: number; size: number }[] = []
-    for (const item of content.items) {
-      if (!('str' in item) || !item.str) continue
-      const x = item.transform[4]
-      const y = item.transform[5]
-      const size = Math.max(8, item.height || 12)
-      if (needle && item.str.includes(needle)) {
-        ctx.fillStyle = '#000'
-        ctx.fillRect(x * 1.5, viewport.height - (y + size) * 1.5, Math.max(12, item.width) * 1.5, size * 1.5 + 4)
-        continue
-      }
-      kept.push({ str: item.str, x, y, size })
-    }
-    const png = await out.embedPng(await (await canvasToBlob(canvas)).arrayBuffer())
-    const page = out.addPage([viewport.width / 1.5, viewport.height / 1.5])
-    page.drawImage(png, { x: 0, y: 0, width: page.getWidth(), height: page.getHeight() })
-    for (const item of kept) {
-      page.drawText(item.str.slice(0, 120), { x: item.x, y: item.y, size: item.size, font, opacity: 0 })
-    }
-  }
-  return savePdf(out)
-}
-
 async function decodeStream(stream: PDFRawStream) {
   const raw = stream.getContents()
   const filter = stream.dict.get(PDFName.of('Filter'))
@@ -262,7 +225,10 @@ export async function redactPdf(file: Blob, phrase: string) {
       page.node.set(PDFName.of('Contents'), ref)
     }
   }
-  return savePdf(doc)
+  const cleaned = await PDFDocument.create()
+  const copied = await cleaned.copyPages(doc, doc.getPageIndices())
+  copied.forEach((page) => cleaned.addPage(page))
+  return savePdf(cleaned)
 }
 
 export async function unlockPdf(file: Blob, password: string) {
@@ -272,10 +238,9 @@ export async function unlockPdf(file: Blob, password: string) {
     const doc = await PDFDocument.load(bytes)
     return { blob: await savePdf(doc), note: 'PDF was not encrypted. Pages and text were copied unchanged.' }
   }
-  return {
-    blob: await rebuildPdf(file, password),
-    note: 'This PDF is encrypted. The PDF library cannot decrypt its content streams, so the unlocked file keeps a page image and places the extracted text back at the original positions.',
-  }
+  const decrypted = await decryptPdf(bytes, password)
+  const doc = await PDFDocument.load(decrypted)
+  return { blob: await savePdf(doc), note: 'Encrypted PDF decrypted. Original page content was kept.' }
 }
 
 export function pdfTextToCsv(pages: string[]) {
