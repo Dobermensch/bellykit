@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { CATEGORIES, TOOLS, searchTools, toolsInCategory } from '../catalog'
 import { readFavorites, readRecent } from '../lib/storage'
 import { TOOL_MAP } from '../catalog'
+import { InstallPrompt } from './InstallPrompt'
 
 export function Layout() {
   const [open, setOpen] = useState(false)
@@ -44,6 +45,7 @@ export function Layout() {
 
   return (
     <div className="shell">
+      <InstallPrompt />
       <aside className={`sidebar ${open ? 'open' : ''}`}>
         <Link to="/" className="brand">
           <img className="brand-mark" src="/favicon.svg" alt="" />
