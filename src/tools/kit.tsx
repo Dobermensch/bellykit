@@ -1,17 +1,33 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { copyText } from '../lib/download'
-import { readStagedFile } from '../lib/storage'
+import { clearStagedFile, readStagedFile } from '../lib/storage'
 
 export function useStagedFile(accept?: (file: File) => boolean) {
   const [file, setFile] = useState<File | null>(null)
   useEffect(() => {
-    void readStagedFile().then((staged) => {
+    if (new URLSearchParams(window.location.search).get('handoff') !== '1') return
+    void readStagedFile().then(async (staged) => {
       if (!staged) return
       const next = new File([staged.blob], staged.name, { type: staged.type })
       if (!accept || accept(next)) setFile(next)
+      await clearStagedFile()
     })
   }, [])
   return [file, setFile] as const
+}
+
+export function useStagedFiles(accept?: (file: File) => boolean) {
+  const [files, setFiles] = useState<File[]>([])
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('handoff') !== '1') return
+    void readStagedFile().then(async (staged) => {
+      if (!staged) return
+      const next = new File([staged.blob], staged.name, { type: staged.type })
+      if (!accept || accept(next)) setFiles([next])
+      await clearStagedFile()
+    })
+  }, [])
+  return [files, setFiles] as const
 }
 
 export function FilePick({
@@ -126,13 +142,23 @@ export function DualTool({
   const [a, setA] = useState('')
   const [b, setB] = useState('')
   const [out, setOut] = useState('')
+  const [error, setError] = useState('')
   return (
     <div className="stack">
       <div className="split">
         <textarea placeholder={left} value={a} onChange={(e) => setA(e.target.value)} />
         <textarea placeholder={right} value={b} onChange={(e) => setB(e.target.value)} />
       </div>
-      <button className="btn" onClick={() => setOut(run(a, b))}>Compare</button>
+      <button className="btn" onClick={() => {
+        try {
+          setError('')
+          setOut(run(a, b))
+        } catch (err) {
+          setOut('')
+          setError(err instanceof Error ? err.message : 'Could not compare those inputs')
+        }
+      }}>Compare</button>
+      {error && <div className="error">{error}</div>}
       <Output value={out} />
     </div>
   )

@@ -50,8 +50,8 @@ function Palette() {
     <div className="stack">
       <input type="color" value={hex} onChange={(e) => setHex(e.target.value)} />
       <div className="row">
-        {[p.base, p.complementary, ...p.analogous, ...p.triadic].map((c) => (
-          <div key={c} className="swatch" style={{ background: c, width: 64 }} title={c} />
+        {[p.base, p.complementary, ...p.analogous, ...p.triadic].map((c, i) => (
+          <div key={`${c}-${i}`} className="swatch" style={{ background: c, width: 64 }} title={c} />
         ))}
       </div>
       <Output value={JSON.stringify(p, null, 2)} />
@@ -92,19 +92,41 @@ function Gradient() {
   )
 }
 
-function CssLive({ build }: { build: (s: Record<string, string>) => string }) {
-  const [vals, setVals] = useState<Record<string, string>>({ a: '8', b: '16', c: '#0f3d3e', d: '12' })
+function BorderRadiusTool() {
+  const [tl, setTl] = useState(16)
+  const [tr, setTr] = useState(16)
+  const [br, setBr] = useState(16)
+  const [bl, setBl] = useState(16)
+  const css = `border-radius: ${tl}px ${tr}px ${br}px ${bl}px;`
+  return (
+    <div className="stack">
+      <label className="field">Top left<input type="number" value={tl} onChange={(e) => setTl(Number(e.target.value))} /></label>
+      <label className="field">Top right<input type="number" value={tr} onChange={(e) => setTr(Number(e.target.value))} /></label>
+      <label className="field">Bottom right<input type="number" value={br} onChange={(e) => setBr(Number(e.target.value))} /></label>
+      <label className="field">Bottom left<input type="number" value={bl} onChange={(e) => setBl(Number(e.target.value))} /></label>
+      <div className="card" style={{ borderRadius: `${tl}px ${tr}px ${br}px ${bl}px`, minHeight: 80 }}>Preview</div>
+      <Output value={css} />
+    </div>
+  )
+}
+
+function LabeledCss({
+  fields,
+  build,
+}: {
+  fields: [string, string, string][]
+  build: (v: Record<string, string>) => string
+}) {
+  const [vals, setVals] = useState(Object.fromEntries(fields.map(([key, , value]) => [key, value])))
   const css = build(vals)
   return (
     <div className="stack">
-      <div className="row">
-        {Object.keys(vals).map((k) => (
-          <input key={k} type="text" value={vals[k]} onChange={(e) => setVals({ ...vals, [k]: e.target.value })} />
-        ))}
-      </div>
-      <div className="card" style={{ boxShadow: css.includes('shadow') || css.includes('px') ? css : undefined, borderRadius: css.includes('radius') ? css : 16, background: css.includes('rgba') ? css : undefined }}>
-        Preview
-      </div>
+      {fields.map(([key, label]) => (
+        <label key={key} className="field">{label}
+          <input type="text" value={vals[key]} onChange={(e) => setVals({ ...vals, [key]: e.target.value })} />
+        </label>
+      ))}
+      <div className="card" style={{ minHeight: 72 }}>{css}</div>
       <Output value={css} />
     </div>
   )
@@ -220,7 +242,13 @@ function UnitConverter() {
   const result = kind === 'length' ? convertLength(value, from, to) : kind === 'weight' ? convertWeight(value, from, to) : convertTemp(value, from, to)
   return (
     <div className="stack">
-      <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
+      <select value={kind} onChange={(e) => {
+        const next = e.target.value as typeof kind
+        setKind(next)
+        if (next === 'length') { setFrom('m'); setTo('ft') }
+        if (next === 'weight') { setFrom('kg'); setTo('lb') }
+        if (next === 'temp') { setFrom('C'); setTo('F') }
+      }}>
         <option value="length">Length</option>
         <option value="weight">Weight</option>
         <option value="temp">Temperature</option>
@@ -340,6 +368,7 @@ function Stopwatch() {
 
 function RandomBits({ kind }: { kind: 'password' | 'pin' | 'hex' | 'secret' | 'number' | 'dice' | 'passphrase' }) {
   const [out, setOut] = useState('')
+  const [error, setError] = useState('')
   const [length, setLength] = useState(20)
   const [upper, setUpper] = useState(true)
   const [lower, setLower] = useState(true)
@@ -363,7 +392,13 @@ function RandomBits({ kind }: { kind: 'password' | 'pin' | 'hex' | 'secret' | 'n
         className="btn"
         onClick={() => {
           if (kind === 'password') {
-            setOut(generatePassword(length, { upper, lower, digits, symbols }, randomBytes))
+            try {
+              setError('')
+              setOut(generatePassword(length, { upper, lower, digits, symbols }, randomBytes))
+            } catch (err) {
+              setOut('')
+              setError(err instanceof Error ? err.message : 'Could not generate a password')
+            }
           } else if (kind === 'pin') setOut(String(randomBytes(1)[0] % 1000000).padStart(6, '0'))
           else if (kind === 'hex') setOut([...randomBytes(16)].map((b) => b.toString(16).padStart(2, '0')).join(''))
           else if (kind === 'secret') setOut(toBase64(randomBytes(32)))
@@ -374,6 +409,7 @@ function RandomBits({ kind }: { kind: 'password' | 'pin' | 'hex' | 'secret' | 'n
       >
         Generate
       </button>
+      {error && <div className="error">{error}</div>}
       <Output value={out} />
     </div>
   )
@@ -454,7 +490,13 @@ function JwtGen() {
     <div className="stack">
       <textarea value={payload} onChange={(e) => setPayload(e.target.value)} />
       <input type="text" value={secret} onChange={(e) => setSecret(e.target.value)} />
-      <button className="btn" onClick={async () => setOut(await hmacJwt({ alg: 'HS256', typ: 'JWT' }, JSON.parse(payload), secret))}>Sign</button>
+      <button className="btn" onClick={async () => {
+        try {
+          setOut(await hmacJwt({ alg: 'HS256', typ: 'JWT' }, JSON.parse(payload), secret))
+        } catch (err) {
+          setOut(err instanceof Error ? err.message : 'Could not sign that payload')
+        }
+      }}>Sign</button>
       <Output value={out} />
     </div>
   )
@@ -820,18 +862,18 @@ export const INTERACTIVE_COMPONENTS: Record<string, () => ReactElement> = {
   'color-tools': ColorTools,
   'palette-generator': Palette,
   'gradient-generator': Gradient,
-  'css-shadow': () => <CssLive build={(v) => `${v.a}px ${v.b}px ${v.d}px ${v.c}`} />,
-  'border-radius': () => <CssLive build={(v) => `${v.a}px`} />,
+  'css-shadow': () => <LabeledCss fields={[['x', 'Offset X', '8'], ['y', 'Offset Y', '12'], ['blur', 'Blur', '24'], ['color', 'Color', '#0f3d3e']]} build={(v) => `box-shadow: ${v.x}px ${v.y}px ${v.blur}px ${v.color};`} />,
+  'border-radius': BorderRadiusTool,
   'contrast-checker': Contrast,
   'type-scale': TypeScale,
-  glassmorphism: () => <CssLive build={() => 'background: rgba(255,255,255,0.35); backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.4);'} />,
+  glassmorphism: () => <LabeledCss fields={[['blur', 'Blur px', '12'], ['alpha', 'Opacity', '0.35']]} build={(v) => `background: rgba(255,255,255,${v.alpha}); backdrop-filter: blur(${v.blur}px); border: 1px solid rgba(255,255,255,0.4);`} />,
   'px-to-rem': PxRem,
   'aspect-ratio': Ratio,
-  'text-shadow': () => <CssLive build={(v) => `${v.a}px ${v.b}px ${v.d}px ${v.c}`} />,
-  neumorphism: () => <CssLive build={() => '8px 8px 16px #c5d5d2, -8px -8px 16px #ffffff'} />,
-  'css-button': () => <CssLive build={(v) => `background:${v.c}; color:white; border-radius:${v.a}px; padding:${v.b}px;`} />,
-  'clamp-generator': () => <CssLive build={(v) => `clamp(${v.a}px, 2vw, ${v.b}px)`} />,
-  'golden-ratio': () => <CssLive build={(v) => `${v.a} → ${(Number(v.a) * 1.618).toFixed(2)}`} />,
+  'text-shadow': () => <LabeledCss fields={[['x', 'Offset X', '2'], ['y', 'Offset Y', '2'], ['blur', 'Blur', '8'], ['color', 'Color', '#0f3d3e']]} build={(v) => `text-shadow: ${v.x}px ${v.y}px ${v.blur}px ${v.color};`} />,
+  neumorphism: () => <LabeledCss fields={[['distance', 'Distance', '8'], ['blur', 'Blur', '16'], ['surface', 'Surface', '#e7f1ef']]} build={(v) => `background:${v.surface}; box-shadow: ${v.distance}px ${v.distance}px ${v.blur}px #c5d5d2, -${v.distance}px -${v.distance}px ${v.blur}px #ffffff;`} />,
+  'css-button': () => <LabeledCss fields={[['bg', 'Background', '#e07a3d'], ['radius', 'Radius', '10'], ['pad', 'Padding', '12']]} build={(v) => `background:${v.bg}; color:white; border-radius:${v.radius}px; padding:${v.pad}px;`} />,
+  'clamp-generator': () => <LabeledCss fields={[['min', 'Min px', '16'], ['max', 'Max px', '32']]} build={(v) => `clamp(${v.min}px, 2vw, ${v.max}px)`} />,
+  'golden-ratio': () => <LabeledCss fields={[['size', 'Base size', '100']]} build={(v) => `${v.size} → ${(Number(v.size) * 1.618).toFixed(2)}`} />,
   'qr-generator': () => <QrTool />,
   'wifi-qr': WifiQr,
   'vcard-qr': VcardQr,

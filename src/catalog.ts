@@ -1,4 +1,5 @@
 import type { Category, ToolMeta } from './types'
+import { MORE_TOOLS } from './moreCatalog'
 
 export const CATEGORIES: Category[] = [
   { id: 'images', name: 'Images', blurb: 'Resize, compress, convert, crop, and restyle photos on this device.', accent: '#1a6b68' },
@@ -282,6 +283,8 @@ export const TOOLS: ToolMeta[] = [
   t('screen-recorder', 'Screen Recorder', 'Record the screen to WebM.', ['media'], ['screen'], false),
   t('gif-maker', 'GIF Maker', 'Combine images into an animated GIF.', ['media', 'images'], ['gif'], false, ['image/*']),
 ]
+
+TOOLS.push(...MORE_TOOLS)
 
 function t(
   slug: string,

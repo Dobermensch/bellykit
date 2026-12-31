@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Link, Navigate, useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { CATEGORIES, toolsInCategory } from '../catalog'
 
 export function CategoryPage() {
@@ -11,7 +11,15 @@ export function CategoryPage() {
     const query = q.trim().toLowerCase()
     return query ? list.filter((t) => `${t.name} ${t.description}`.toLowerCase().includes(query)) : list
   }, [cat, q])
-  if (!cat) return <Navigate to="/" replace />
+  if (!cat) {
+    return (
+      <div className="page">
+        <h1>Page not found</h1>
+        <p className="lede">That address is not a Bellykit category or tool.</p>
+        <Link to="/tools">Browse tools</Link>
+      </div>
+    )
+  }
   return (
     <div className="page">
       <div className="kicker">{toolsInCategory(cat.id).length} tools</div>

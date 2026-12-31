@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Route, Routes } from 'react-router-dom'
 import { Layout } from './components/Layout'
 import { AllToolsPage } from './pages/AllTools'
 import { CategoryPage } from './pages/Category'
@@ -16,7 +16,7 @@ export default function App() {
         <Route path="/privacy" element={<StaticPage kind="privacy" />} />
         <Route path="/about" element={<StaticPage kind="about" />} />
         <Route path="/:category" element={<CategoryPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<StaticPage kind="missing" />} />
       </Route>
     </Routes>
   )

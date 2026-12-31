@@ -8,14 +8,22 @@ export function encodeGif(frames: ImageData[], delayCs = 20) {
   }
   str('GIF89a')
   push(width & 255, width >> 8, height & 255, height >> 8, 0xf7, 0, 0)
-  for (let i = 0; i < 256; i++) push(i, i, i)
+  for (let i = 0; i < 256; i++) {
+    const r = Math.round(((i >> 5) & 7) * 255 / 7)
+    const g = Math.round(((i >> 2) & 7) * 255 / 7)
+    const b = Math.round((i & 3) * 255 / 3)
+    push(r, g, b)
+  }
   str('!\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00')
   for (const frame of frames) {
     push(0x21, 0xf9, 0x04, 0x00, delayCs & 255, delayCs >> 8, 0x00, 0x00)
     push(0x2c, 0, 0, 0, 0, width & 255, width >> 8, height & 255, height >> 8, 0)
     const indexed = new Uint8Array(width * height)
     for (let i = 0, p = 0; i < frame.data.length; i += 4, p++) {
-      indexed[p] = Math.round(0.299 * frame.data[i] + 0.587 * frame.data[i + 1] + 0.114 * frame.data[i + 2])
+      const r = Math.min(7, Math.round(frame.data[i] * 7 / 255))
+      const g = Math.min(7, Math.round(frame.data[i + 1] * 7 / 255))
+      const b = Math.min(3, Math.round(frame.data[i + 2] * 3 / 255))
+      indexed[p] = (r << 5) | (g << 2) | b
     }
     const lzw = lzwEncode(indexed, 8)
     push(8)
@@ -58,18 +66,20 @@ function lzwEncode(data: Uint8Array, minCodeSize: number) {
   for (let i = 1; i < data.length; i++) {
     const k = String.fromCharCode(data[i])
     const wk = w + k
-    if (dict.has(wk)) w = wk
-    else {
-      write(dict.get(w)!)
-      dict.set(wk, next++)
-      if (next === 1 << codeSize && codeSize < 12) codeSize++
-      if (next === 4096) {
-        write(clear)
-        reset()
-        next = end + 1
-      }
-      w = k
+    if (dict.has(wk)) {
+      w = wk
+      continue
     }
+    write(dict.get(w)!)
+    if (next < 4096) {
+      dict.set(wk, next++)
+      if (next > (1 << codeSize) && codeSize < 12) codeSize++
+    } else {
+      write(clear)
+      reset()
+      next = end + 1
+    }
+    w = k
   }
   write(dict.get(w)!)
   write(end)

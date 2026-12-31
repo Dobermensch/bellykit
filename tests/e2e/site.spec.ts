@@ -102,6 +102,10 @@ const samples: { slug: string; action: (page: import('@playwright/test').Page) =
       const value = (await page.locator('.out').innerText()).trim()
       expect(value).toHaveLength(12)
       expect(value).toMatch(/^[A-Za-z0-9]+$/)
+      await page.locator('input[type=number]').fill('0')
+      await page.getByRole('button', { name: 'Generate' }).click()
+      await expect(page.getByText('Length must be a whole number')).toBeVisible()
+      await expect(page.locator('.out')).not.toContainText(value)
     },
   },
   {
@@ -239,10 +243,22 @@ test('drop zone suggests DXF and image PDF tools, and PDF Merge loads the staged
 
   await page.locator('input[type=file]').setInputFiles(join(fixtures, 'pixel.png'))
   await expect(page.locator('.drop').getByRole('link', { name: 'Images to PDF' })).toBeVisible()
+  await page.locator('.drop').getByRole('link', { name: 'Images to PDF' }).click()
+  await expect(page.getByText('1 files selected')).toBeVisible()
 
+  await page.goto('/')
   await page.locator('input[type=file]').setInputFiles(join(fixtures, 'one.pdf'))
   await page.locator('.drop').getByRole('link', { name: 'PDF Merge' }).click()
   await expect(page.getByText('1 files selected')).toBeVisible()
+  await page.locator('input[type=file]').setInputFiles(join(fixtures, 'titled.pdf'))
+  await expect(page.getByText('2 files selected')).toBeVisible()
+  const mergeDownload = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Merge' }).click()
+  const merged = await PDFDocument.load(readFileSync((await (await mergeDownload).path())!))
+  expect(merged.getPageCount()).toBe(2)
+
+  await page.goto('/tools/pdf-merge')
+  await expect(page.getByText('files selected')).toHaveCount(0)
 })
 
 test('pdf compress strips title and author', async ({ page }) => {
@@ -290,6 +306,23 @@ test('markdown to pdf renders the heading text', async ({ page }) => {
   const text = content.items.map((item) => ('str' in item ? item.str : '')).join(' ')
   expect(text).toContain('Bellykit')
   expect(text).not.toContain('# Bellykit')
+})
+
+test('unknown paths show a not-found page', async ({ page }) => {
+  await page.goto('/this-page-does-not-exist')
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible()
+  await page.goto('/tools/jwt-decoder')
+  await expect(page.locator('.tool-head h1')).toHaveText('JWT Decoder')
+})
+
+test('new tools produce real output', async ({ page }) => {
+  await page.goto('/tools/average-calculator')
+  await expect(page.locator('.out')).toContainText('4')
+  await page.goto('/tools/lowercase')
+  await page.locator('textarea').fill('BellyKit')
+  await expect(page.locator('.out')).toContainText('bellykit')
+  await page.goto('/tools/border-radius')
+  await expect(page.locator('.out')).toContainText('border-radius: 16px 16px 16px 16px')
 })
 
 test('category pages exist for every category', async ({ page }) => {

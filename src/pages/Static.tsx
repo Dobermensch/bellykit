@@ -1,4 +1,15 @@
-export function StaticPage({ kind }: { kind: 'privacy' | 'about' }) {
+import { Link } from 'react-router-dom'
+
+export function StaticPage({ kind }: { kind: 'privacy' | 'about' | 'missing' }) {
+  if (kind === 'missing') {
+    return (
+      <div className="page">
+        <h1>Page not found</h1>
+        <p className="lede">That address is not a Bellykit page. Tool and category URLs still open directly.</p>
+        <Link to="/tools">Browse tools</Link>
+      </div>
+    )
+  }
   if (kind === 'privacy') {
     return (
       <div className="page">

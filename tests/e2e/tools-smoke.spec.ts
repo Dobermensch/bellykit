@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { TOOLS } from '../../src/catalog'
 
 test('every catalog tool page renders a working panel', async ({ page }) => {
-  test.setTimeout(180_000)
+  test.setTimeout(300_000)
   const missing: string[] = []
   for (const tool of TOOLS) {
     await page.goto(`/tools/${tool.slug}`)

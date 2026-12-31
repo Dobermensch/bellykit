@@ -162,15 +162,26 @@ function RegexTester() {
 function JsonStudio() {
   const [input, setInput] = useState('{"hello":"bellykit","n":1}')
   const [out, setOut] = useState('')
+  const [error, setError] = useState('')
+  const show = (fn: () => string) => {
+    try {
+      setError('')
+      setOut(fn())
+    } catch (err) {
+      setOut('')
+      setError(err instanceof Error ? err.message : 'Invalid JSON')
+    }
+  }
   return (
     <div className="stack">
       <textarea value={input} onChange={(e) => setInput(e.target.value)} />
       <div className="row">
-        <button className="btn" onClick={() => setOut(formatJson(input))}>Format</button>
-        <button className="ghost" onClick={() => setOut(minifyJson(input))}>Minify</button>
-        <button className="ghost" onClick={() => setOut(jsonToCsv(input))}>CSV</button>
-        <button className="ghost" onClick={() => setOut(dump(JSON.parse(input)))}>YAML</button>
+        <button className="btn" onClick={() => show(() => formatJson(input))}>Format</button>
+        <button className="ghost" onClick={() => show(() => minifyJson(input))}>Minify</button>
+        <button className="ghost" onClick={() => show(() => jsonToCsv(input))}>CSV</button>
+        <button className="ghost" onClick={() => show(() => dump(JSON.parse(input)))}>YAML</button>
       </div>
+      {error && <div className="error">{error}</div>}
       <Output value={out} />
     </div>
   )
@@ -559,7 +570,9 @@ const simple: Record<string, () => ReactElement> = {
   'character-counter': () => <TransformTool run={(s) => `with spaces: ${s.length}\nwithout: ${s.replace(/\s/g, '').length}`} />,
   'case-converter': CaseConverter,
   'find-replace': () => <DualTool left="Text" right="find => replace" run={(a, b) => {
+    if (!b.includes('=>')) throw new Error('Use find => replace')
     const [find, replace] = b.split('=>').map((x) => x.trim())
+    if (!find) throw new Error('Enter the text to find')
     return a.split(find).join(replace ?? '')
   }} />,
   'remove-duplicate-lines': () => <TransformTool run={uniqueLines} />,
