@@ -14,7 +14,7 @@ import { detectFile } from '../lib/detect'
 import { pemWrap } from '../lib/crypto'
 import { lineDiff } from '../lib/logic'
 import { randomBytes, toBase64 } from '../lib/crypto'
-import { csvToObjects, objectsToCsv, parseCsv, toCsv } from '../lib/csv'
+import { parseCsv, toCsv } from '../lib/csv'
 import { downloadBlob } from '../lib/download'
 import { canvasToBlob, drawToCanvas, loadImage, processPixels } from '../lib/image'
 import { extractPages, htmlToPdf, loadPdf, renderPdfPages, savePdf, slidesToPdf, textToPdf } from '../lib/pdf'
@@ -602,7 +602,7 @@ const TEXT_RUN: Record<string, (s: string) => string> = {
   'smart-quotes': (s) => s.replace(/(^|[\s([{])"/g, '$1“').replace(/"/g, '”').replace(/(^|[\s([{])'/g, '$1‘').replace(/'/g, '’'),
   'small-caps-text': (s) => s.toLowerCase().replace(/[a-z]/g, (ch) => {
     const map: Record<string, string> = { a: 'ᴀ', b: 'ʙ', c: 'ᴄ', d: 'ᴅ', e: 'ᴇ', f: 'ꜰ', g: 'ɢ', h: 'ʜ', i: 'ɪ', j: 'ᴊ', k: 'ᴋ', l: 'ʟ', m: 'ᴍ', n: 'ɴ', o: 'ᴏ', p: 'ᴘ', q: 'ǫ', r: 'ʀ', s: 'ꜱ', t: 'ᴛ', u: 'ᴜ', v: 'ᴠ', w: 'ᴡ', x: 'x', y: 'ʏ', z: 'ᴢ' }
-    return map[ch] ?? ch
+    return map[ch]
   }),
   'strikethrough-text': (s) => [...s].map((c) => c + '\u0336').join(''),
   'italic-text-generator': (s) => [...s].map((ch) => {
@@ -714,7 +714,6 @@ const CALCS: Record<string, { fields: [string, string, number][]; compute: (v: R
   'electricity-cost-calculator': { fields: [['w', 'Watts', 100], ['h', 'Hours', 5], ['r', 'Rate', 0.2]], compute: (v) => ((v.w / 1000) * v.h * v.r).toFixed(2) },
   'calorie-calculator': { fields: [['w', 'kg', 70], ['h', 'cm', 175], ['a', 'Age', 30]], compute: (v) => String(Math.round(10 * v.w + 6.25 * v.h - 5 * v.a + 5)) },
   'pace-calculator': { fields: [['d', 'km', 5], ['m', 'Minutes', 25]], compute: (v) => `${(v.m / v.d).toFixed(2)} min/km` },
-  'bmi-calculator': { fields: [['w', 'kg', 70], ['h', 'cm', 175]], compute: (v) => (v.w / (v.h / 100) ** 2).toFixed(1) },
   'commission-calculator': { fields: [['p', 'Price', 200], ['r', 'Rate', 5]], compute: (v) => ((v.p * v.r) / 100).toFixed(2) },
   'conversion-rate': { fields: [['c', 'Conversions', 20], ['n', 'Clicks', 400]], compute: (v) => `${((v.c / v.n) * 100).toFixed(2)}%` },
   'ctr-calculator': { fields: [['c', 'Clicks', 40], ['i', 'Impressions', 2000]], compute: (v) => `${((v.c / v.i) * 100).toFixed(2)}%` },
@@ -762,7 +761,7 @@ function makeMore(slug: string): () => ReactElement {
       'pdf-bates': 'bates', 'pdf-editor': 'editor', 'pdf-crop': 'crop', 'pdf-resize': 'resize', 'pdf-margins': 'margins',
       'pdf-n-up': 'nup', 'pdf-booklet': 'booklet', 'pdf-organizer': 'reverse', 'pdf-studio': 'studio', 'pdf-interleave': 'interleave',
     }
-    return () => <PdfPages mode={modes[slug] ?? 'structure'} />
+    return () => <PdfPages mode={modes[slug]} />
   }
   if (slug.startsWith('audio-') || ['normalize-audio', 'remove-silence', 'stereo-to-mono', 'extract-audio', 'audio-converter'].includes(slug)) {
     const mode = slug === 'normalize-audio' ? 'normalize' : slug === 'remove-silence' ? 'silence' : slug === 'stereo-to-mono' ? 'mono' : slug === 'extract-audio' ? 'extract' : slug === 'audio-converter' ? 'converter' : slug === 'audio-joiner' ? 'joiner' : slug.replace('audio-', '')
@@ -795,8 +794,7 @@ function makeMore(slug: string): () => ReactElement {
       if (slug === 'csv-chart') return rows.slice(1).map((r) => `${r[0]} ${'#'.repeat(Math.min(20, Number(r[1]) || 1))}`).join('\n')
       if (slug === 'csv-split-column') return toCsv(rows.map((r) => r.flatMap((c) => c.split(' '))))
       if (slug === 'csv-merge-columns') return toCsv(rows.map((r) => [r.join(' ')]))
-      if (slug === 'mock-csv') return 'name,role,city\nAda Lovelace,engineer,London\nLin Chen,designer,Taipei'
-      return objectsToCsv(csvToObjects(toCsv(rows)))
+      return 'name,role,city\nAda Lovelace,engineer,London\nLin Chen,designer,Taipei'
     }} />
   }
   if (slug === 'remove-background') return () => <ImageFx mode="removebg" />
@@ -804,7 +802,7 @@ function makeMore(slug: string): () => ReactElement {
     if (['image-viewer', 'image-metadata', 'image-optimizer', 'image-palette', 'image-redact', 'image-transform', 'image-to-ico', 'image-effects', 'image-filters', 'exif-viewer', 'remove-metadata', 'add-text-to-image', 'code-to-image', 'social-image-maker', 'social-image-resizer', 'instagram-story-image', 'x-post-image', 'linkedin-post-image', 'youtube-banner-image'].includes(slug)) {
       // dedicated tools are routed above
     } else {
-      const mode = slug.includes('border') ? 'border' : slug.includes('threshold') ? 'threshold' : slug.includes('poster') ? 'posterize' : slug.includes('gamma') ? 'gamma' : slug.includes('hue') ? 'hue' : slug.includes('solar') ? 'solarize' : slug.includes('vignette') ? 'vignette' : slug.includes('grain') ? 'grain' : slug.includes('colorize') ? 'colorize' : slug.includes('green') ? 'green' : slug.includes('edge') ? 'edge' : slug.includes('emboss') ? 'emboss' : slug.includes('sketch') ? 'sketch' : slug.includes('sharp') ? 'sharpen' : slug.includes('pixel-art') ? 'pixelart' : slug.includes('pixel') ? 'pixel' : slug.includes('half') ? 'halftone' : slug.includes('blind') ? 'blind' : slug.includes('duo') ? 'duotone' : 'viewer'
+      const mode = slug.includes('border') ? 'border' : slug.includes('threshold') ? 'threshold' : slug.includes('poster') ? 'posterize' : slug.includes('gamma') ? 'gamma' : slug.includes('hue') ? 'hue' : slug.includes('solar') ? 'solarize' : slug.includes('vignette') ? 'vignette' : slug.includes('grain') ? 'grain' : slug.includes('colorize') ? 'colorize' : slug.includes('green') ? 'green' : slug.includes('edge') ? 'edge' : slug.includes('emboss') ? 'emboss' : slug.includes('sketch') ? 'sketch' : slug.includes('sharp') ? 'sharpen' : slug.includes('pixel-art') ? 'pixelart' : slug.includes('half') ? 'halftone' : slug.includes('blind') ? 'blind' : 'duotone'
       return () => <ImageFx mode={mode} />
     }
   }
@@ -828,7 +826,7 @@ function makeMore(slug: string): () => ReactElement {
   if (slug === 'file-size-analyzer') return FileSizes
   if (slug === 'file-type-detector') return FileTypes
   if (slug === 'folder-inspector') return FolderInspect
-  if (slug === 'zip-browser') return EXISTING['zip-extract'] ?? FileMeta
+  if (slug === 'zip-browser') return EXISTING['zip-extract']!
   if (slug === 'dxf-to-pdf') return DxfPdf
   if (slug === 'ssh-key-generator') return () => <KeyTool format="openssh" />
   if (slug === 'key-pair-generator') return () => <KeyTool format="pem" />
@@ -866,8 +864,6 @@ function makeMore(slug: string): () => ReactElement {
   if (slug === 'sql-insert-generator') return () => <TransformTool run={(s) => `INSERT INTO items (value) VALUES ('${s.replace(/'/g, "''")}');`} />
   if (slug === 'mock-json') return () => <Output value={JSON.stringify([{ id: 1, name: 'Ada' }], null, 2)} />
   if (slug === 'dtmf-generator') return DtmfTool
-  if (slug === 'audio-joiner') return () => <AudioFx mode="joiner" />
-  if (slug === 'video-to-gif') return () => <VideoFx mode="to-gif" />
   if (slug === 'signature-extractor') return SignatureExtract
   if (slug === 'text-diff') return TextDiff
   if (slug === 'markdown-editor') return MarkdownEditor
@@ -878,8 +874,7 @@ function makeMore(slug: string): () => ReactElement {
   if (slug === 'image-optimizer') return ImageOptimize
   if (slug === 'image-viewer') return ImageViewer
   if (slug === 'image-transform') return ImageTransform
-  if (slug === 'image-effects' || slug === 'image-filters') return () => <ImageFx mode={slug === 'image-filters' ? 'posterize' : 'vignette'} />
-  return () => <TransformTool run={(s) => s} />
+  return () => <ImageFx mode={slug === 'image-filters' ? 'posterize' : 'vignette'} />
 }
 
 function TimerTool() {
@@ -949,16 +944,6 @@ function describeFont(bytes: Uint8Array, name: string, family: string, status: s
     if (tag === 'maxp' && tableOffset + 6 <= bytes.length) glyphs = String(view.getUint16(tableOffset + 4))
   }
   return `${name}\nfamily ${family}\nstatus ${status}\ntables ${tables}\nglyphs ${glyphs}`
-}
-
-function FileMeta() {
-  const [files, setFiles] = useState<File[]>([])
-  return (
-    <div className="stack">
-      <FilePick multiple files={files} onFiles={setFiles} />
-      <Output value={files.map((f) => `${f.name} ${f.size} ${f.type || 'unknown'}`).join('\n')} />
-    </div>
-  )
 }
 
 function DxfPdf() {

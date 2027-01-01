@@ -278,7 +278,7 @@ export function lineDiff(a: string, b: string) {
   const max = Math.max(left.length, right.length)
   const lines: string[] = []
   for (let i = 0; i < max; i++) {
-    if (left[i] === right[i]) lines.push(`  ${left[i] ?? ''}`)
+    if (left[i] === right[i]) lines.push(`  ${left[i]}`)
     else {
       if (left[i] !== undefined) lines.push(`- ${left[i]}`)
       if (right[i] !== undefined) lines.push(`+ ${right[i]}`)
@@ -679,7 +679,7 @@ export function jsonPath(input: string, path: string) {
     cur = (cur as Record<string, unknown>)[part]
     if (cur === undefined) throw new Error(`Missing ${part}`)
   }
-  return JSON.stringify(cur, null, 2) ?? 'undefined'
+  return JSON.stringify(cur, null, 2)
 }
 
 export function unicodeInspect(text: string) {

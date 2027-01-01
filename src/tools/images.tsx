@@ -20,8 +20,7 @@ function ImageTool({
   const [error, setError] = useState('')
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
-  async function process(next = file) {
-    if (!next) return
+  async function process(next: File) {
     try {
       setError('')
       const img = await fileToImage(next)
@@ -254,7 +253,7 @@ function FilterTool({ kind }: { kind: string }) {
           ctx.closePath()
           ctx.clip()
           ctx.drawImage(img, (img.naturalWidth - size) / 2, (img.naturalHeight - size) / 2, size, size, 0, 0, size, size)
-        } else if (kind === 'round') {
+        } else {
           const ctx = canvas.getContext('2d')!
           const r = 32
           ctx.clearRect(0, 0, canvas.width, canvas.height)
